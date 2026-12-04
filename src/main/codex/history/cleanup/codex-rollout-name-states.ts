@@ -1,5 +1,6 @@
-import { lstat, realpath, rm, stat, unlink } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { constants } from 'node:fs'
+import { access, lstat, realpath, rm, stat, unlink } from 'node:fs/promises'
+import { basename, dirname } from 'node:path'
 import { isPathInsideOrEqual } from '../../../../shared/file-access/cross-platform-path'
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
 import { isOutsideProtectedRoots, type ProtectedRoot } from './codex-rollout-protected-roots'
@@ -102,11 +103,17 @@ export function freedBytesOf(removed: readonly NameState[]): number {
   return bytes
 }
 
-export async function removeRolloutName(
+type RemovalStatus = 'removed' | 'absent' | 'protected' | 'forkIndexIncomplete' | 'changedMidCheck'
+
+async function removeRolloutName(
   path: string,
   protectedRoots: readonly ProtectedRoot[],
-  verifyUnchanged?: () => Promise<boolean>
-): Promise<'removed' | 'absent' | 'protected' | 'forkIndexIncomplete'> {
+  verifyUnchanged: (() => Promise<boolean>) | undefined,
+  remove: () => Promise<RemovalStatus> = async () => {
+    await unlink(path)
+    return 'removed'
+  }
+): Promise<RemovalStatus> {
   try {
     if (!(await isOutsideProtectedRoots(path, protectedRoots))) {
       return 'protected'
@@ -115,8 +122,7 @@ export async function removeRolloutName(
     if (verifyUnchanged && !(await verifyUnchanged())) {
       return 'forkIndexIncomplete'
     }
-    await unlink(path)
-    return 'removed'
+    return await remove()
   } catch (error) {
     if (isDefinitiveAbsence(error)) {
       return 'absent'
@@ -163,11 +169,14 @@ export async function unlinkVerifiedRolloutNames(args: {
   beforeUnlink?: () => Promise<RolloutUnlinkBlock | null>
   verifyUnchanged?: () => Promise<boolean>
   onRemoved?: (state: NameState) => void
+  // A preview shares the safety checks below and never unlinks a name.
+  estimate?: boolean
 }): Promise<{
   removed: NameState[]
   outcome: 'ok' | 'changedMidCheck' | 'openInCodex' | 'protected' | RolloutUnlinkBlock
 }> {
   const removed: NameState[] = []
+  const estimatedNames = args.estimate ? new Set<string>() : null
   let sawProtected = false
   // Links first: removing a link's target first would read as the link having changed.
   const order = [...args.found].sort((a, b) => Number(a.isHardLink) - Number(b.isHardLink))
@@ -186,13 +195,34 @@ export async function unlinkVerifiedRolloutNames(args: {
     if (await args.isOpen()) {
       return { removed, outcome: 'openInCodex' }
     }
-    const status = await removeRolloutName(state.path, args.protectedRoots, args.verifyUnchanged)
+    const status = await removeRolloutName(
+      state.path,
+      args.protectedRoots,
+      args.verifyUnchanged,
+      estimatedNames
+        ? async () => {
+            const parent = dirname(state.path)
+            await access(parent, constants.W_OK | constants.X_OK)
+            const parentStats = await stat(parent, { bigint: true })
+            // Aliased homes can name the same directory entry. That removes only one hard link.
+            const key = `${parentStats.dev}:${parentStats.ino}:${basename(state.path)}`
+            if (estimatedNames.has(key)) {
+              return 'absent'
+            }
+            if ((await readName(name))?.version !== state.version || (await args.isOpen())) {
+              return 'changedMidCheck'
+            }
+            estimatedNames.add(key)
+            return 'removed'
+          }
+        : undefined
+    )
     if (status === 'removed') {
       removed.push(state)
       args.onRemoved?.(state)
     } else if (status === 'protected') {
       sawProtected = true
-    } else if (status === 'forkIndexIncomplete') {
+    } else if (status === 'forkIndexIncomplete' || status === 'changedMidCheck') {
       return { removed, outcome: status }
     }
   }

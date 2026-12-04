@@ -1,8 +1,10 @@
 import { ipcRenderer } from 'electron'
 import type { MemorySnapshot } from '../../../shared/diagnostics/process-stats-types'
 import type { PreloadApi } from '../../api-types'
-import type { CodexHistoryDiskUsage } from '../../../shared/workspace-cleanup/codex-history-disk-usage'
-import type { PerfNoticeSignals } from '../../../shared/diagnostics/perf-notice-signals'
+import type {
+  CodexHistoryNoticeReading,
+  PerfNoticeSignals
+} from '../../../shared/diagnostics/perf-notice-signals'
 
 import type { ResourceViewAdmission } from '../../../shared/diagnostics/resource-view-admission'
 
@@ -11,7 +13,7 @@ export const memoryApi = {
     ipcRenderer.invoke('memory:getSnapshot', admission),
   readPerfNoticeSignals: (): Promise<PerfNoticeSignals> =>
     ipcRenderer.invoke('memory:readPerfNoticeSignals'),
-  readCodexHistory: (): Promise<CodexHistoryDiskUsage | null> =>
+  readCodexHistory: (): Promise<CodexHistoryNoticeReading | null> =>
     ipcRenderer.invoke('memory:readCodexHistory'),
   releaseCodexHistory: (): Promise<void> => ipcRenderer.invoke('memory:releaseCodexHistory'),
   countHiddenBrowserPages: (hiddenForMs: number): Promise<number> =>

@@ -49,7 +49,7 @@ export function registerMemoryHandlers(store: Store, ipc: IpcHandleRegistrar = i
   ipc.handle('memory:readPerfNoticeSignals', () => readPerfNoticeSignals(store))
   ipc.handle('memory:readCodexHistory', (event) => {
     releaseCodexHistoryWithPage(event.sender)
-    return readCodexHistoryForNotice(store.getSettings(), event.sender.id)
+    return readCodexHistoryForNotice(store, event.sender.id)
   })
   ipc.handle('memory:releaseCodexHistory', (event) =>
     releaseCodexHistoryNoticeReading(event.sender.id)

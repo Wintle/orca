@@ -1,21 +1,18 @@
 import { toast } from 'sonner'
 import { ArrowRight, Lightbulb } from 'lucide-react'
-import { track } from '@/diagnostics/telemetry/telemetry'
 import { translate } from '@/i18n/i18n'
 import { useAppStore } from '@/store/index'
 import { TRAILING_ACTIONS_CLASS_NAMES } from '@/components/ui/sonner'
 import { getEffectiveBrowserMemorySaverHours } from '../../../../shared/browser/guest-lifecycle/browser-memory-saver'
 import { withPerfNoticeOff } from '../../../../shared/perf-notices/perf-notice-settings'
-import { isDeleteAgentTranscriptsEnabled } from '../../../../shared/settings/workspace-chat-history-settings'
-import { errorMessage } from '../../../../shared/errors/error-message'
+import { getDeleteAgentHistorySearchEntry } from '../settings/agents/behavior/delete-agent-history-search'
 import { formatBytes } from '../../../../shared/text/format-bytes'
-import { requestDeleteAgentHistoryTurnOn } from '../settings/agents/behavior/delete-agent-history-turn-on-request'
 import { recordPerfNoticeShown, snoozePerfNotice } from './perf-notice-ledger'
 
 export type PerfNotice =
   | { id: 'hidden-browser-tabs'; count: number; hours: number }
   | { id: 'disk-almost-full' }
-  | { id: 'codex-history'; bytes: number; complete: boolean }
+  | { id: 'codex-history'; freeableBytes: number }
 
 type Copy = {
   title: string
@@ -95,41 +92,25 @@ function copyFor(notice: PerfNotice): Copy {
     case 'codex-history':
       return {
         title: translate('perfNotices.codexHistory.title', 'Free up space from Codex history'),
-        description: translate(
-          'perfNotices.codexHistory.description',
-          'Codex chat history uses {{size}}. Turn on "Delete Claude Code and Codex history when a workspace is deleted" to free it as you remove workspaces.',
-          // Why: a walk cut short by its budget counted at least this much, as the settings badge shows.
-          { size: `${formatBytes(notice.bytes)}${notice.complete ? '' : '+'}` }
-        ),
+        description:
+          notice.freeableBytes > 0
+            ? translate(
+                'perfNotices.codexHistory.description',
+                'About {{size}} of Codex history from deleted workspaces can be removed.',
+                { size: formatBytes(notice.freeableBytes) }
+              )
+            : translate(
+                'perfNotices.codexHistory.descriptionWithoutSize',
+                'Review automatic cleanup for history from deleted workspaces.'
+              ),
         action: {
-          label: translate('perfNotices.codexHistory.turnOn', 'Turn on'),
+          label: translate('perfNotices.codexHistory.review', 'Review setting'),
           onClick: () => {
-            const { settings, openSettingsTarget, openSettingsPage, updateSettingsOrThrow } =
+            const { openSettingsTarget, openSettingsPage, setSettingsSearchQuery } =
               useAppStore.getState()
-            if (isDeleteAgentTranscriptsEnabled(settings)) {
-              openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
-              openSettingsPage()
-              return
-            }
-            void updateSettingsOrThrow({ deleteAgentTranscriptsOnWorkspaceDelete: true }).then(
-              () => {
-                requestDeleteAgentHistoryTurnOn({
-                  bytes: notice.bytes,
-                  complete: notice.complete
-                })
-                openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
-                openSettingsPage()
-              },
-              (error: unknown) => {
-                toast.error(
-                  translate(
-                    'perfNotices.codexHistory.turnOnFailed',
-                    "Couldn't turn on the setting."
-                  ),
-                  { description: errorMessage(error) }
-                )
-              }
-            )
+            openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
+            openSettingsPage()
+            setSettingsSearchQuery(getDeleteAgentHistorySearchEntry().title)
           }
         }
       }
@@ -143,7 +124,6 @@ function perfNoticeToastId(id: PerfNotice['id']): string {
 export function showPerfNotice(notice: PerfNotice, now: number): void {
   const id = notice.id
   recordPerfNoticeShown(id, now)
-  track('perf_notice_shown', { notice_id: id })
   const copy = copyFor(notice)
   let settled = false
   toast(copy.title, {
@@ -160,7 +140,6 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
           return
         }
         settled = true
-        track('perf_notice_outcome', { notice_id: id, outcome: 'accepted' })
         copy.action?.onClick()
       }
     },
@@ -171,7 +150,6 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
           return
         }
         settled = true
-        track('perf_notice_outcome', { notice_id: id, outcome: 'dont_show_again' })
         const { settings, updateSettings } = useAppStore.getState()
         void updateSettings({ perfNoticesOff: withPerfNoticeOff(settings, id, true) })
       }
@@ -182,7 +160,6 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
         return
       }
       settled = true
-      track('perf_notice_outcome', { notice_id: id, outcome: 'not_now' })
       snoozePerfNotice(id, Date.now())
     }
   })

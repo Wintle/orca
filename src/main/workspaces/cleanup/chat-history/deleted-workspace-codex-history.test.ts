@@ -30,10 +30,6 @@ import {
   prepareCodexRolloutWriterLocks
 } from '../../../codex/history/cleanup/codex-rollout-writer-lock'
 import {
-  sweepDeletedWorkspaceAgentTranscripts,
-  sweepDeletedWorkspaceAgentTranscriptsBatch
-} from './deleted-workspace-agent-transcripts'
-import {
   sweepDeletedWorkspaceChatHistory,
   type ChatHistorySweepKeptCounts
 } from './deleted-workspace-chat-history'
@@ -506,6 +502,79 @@ describe('Brennan shape: thousands of old rollouts + fresh, vanishing, stale-loc
   )
 })
 
+it.skipIf(process.platform === 'win32')(
+  'estimates only reclaimable Codex bytes and leaves transcripts and active writers alone',
+  async () => {
+    root = mkdtempSync(join(tmpdir(), 'orca-codex-estimate-'))
+    vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
+    const home = join(root, 'codex')
+    const gone = join(root, 'workspaces', 'app', 'gone')
+    const live = join(root, 'workspaces', 'app', 'live')
+    mkdirSync(live, { recursive: true })
+    const store = makeStore(root)
+    const text = rollout(gone, [gone], { large: false })
+    const safe = write(join(home, ...DATED, NAMED(1)), text)
+    const locked = write(join(home, ...DATED, NAMED(2)), text)
+    const vanished = write(join(home, ...DATED, NAMED(3)), text)
+    const linked = write(join(home, ...DATED, NAMED(4)), text)
+    const outside = join(root, 'outside.jsonl')
+    linkSync(linked, outside)
+    const liveFile = write(join(home, ...DATED, NAMED(5)), rollout(live, [], { large: false }))
+    const unlock = await holdRealFlock(join(home, 'thread-writer-locks', `${uuid(2)}.lock`))
+    const listHomes = async () => ({ homes: [home], protectedRoots: [] })
+    const sweep = (paths: string[], estimate: boolean) =>
+      sweepDeletedWorkspaceChatHistory({
+        store,
+        now: NOW,
+        isEnabled: () => true,
+        onSummary: () => undefined,
+        listSessions: async () =>
+          paths.map(
+            (filePath) =>
+              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test fixture
+              ({
+                agent: 'codex',
+                filePath,
+                cwd: filePath === liveFile ? live : gone,
+                modifiedAt: WRITTEN.toISOString()
+              }) as AiVaultSession
+          ),
+        deleteSessions: (targets, shouldDelete, stillGone) =>
+          deleteCodexRolloutsPermanently(
+            targets,
+            async (target) => {
+              const eligible = await shouldDelete(target)
+              if (target.filePath === vanished) {
+                unlinkSync(vanished)
+              }
+              return eligible
+            },
+            listHomes,
+            createCodexRolloutHistoryReferences(join(home, 'fork-cache.json')),
+            stillGone,
+            { estimate }
+          )
+      })
+
+    try {
+      const remaining = [safe, locked, linked, liveFile]
+      const preview = await sweep([...remaining, vanished], true)
+      expect(preview.transcripts).toEqual({
+        deleted: 0,
+        failed: 0,
+        freedBytes: Buffer.byteLength(text)
+      })
+      expect(remaining.filter(exists)).toEqual(remaining)
+      expect(exists(vanished)).toBe(false)
+      const actual = await sweep(remaining, false)
+      expect(actual.transcripts.freedBytes).toBe(preview.transcripts.freedBytes)
+      expect([...remaining, outside].filter(exists)).toEqual([locked, liveFile, outside])
+    } finally {
+      await unlock()
+    }
+  }
+)
+
 describe('fork parents (backfill and per-workspace callers)', () => {
   it('backfill keeps live-referenced parents and attached children, deletes gone chains in one pass', async () => {
     root = mkdtempSync(join(tmpdir(), 'orca-codex-forks-'))
@@ -754,461 +823,6 @@ describe('archive and compression races', () => {
   })
 })
 
-describe('sweepDeletedWorkspaceAgentTranscripts (per-workspace deletion)', () => {
-  it('deletes exactly the deleted workspace’s transcripts and keeps earlier occupants at a reused path', async () => {
-    root = mkdtempSync(join(tmpdir(), 'orca-per-workspace-transcripts-'))
-    vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
-    const appWorkspaces = join(root, 'workspaces', 'app')
-    const live = join(appWorkspaces, 'live')
-    const reusedPath = join(appWorkspaces, 'alpha')
-    const otherGone = join(appWorkspaces, 'older-gone')
-    mkdirSync(live, { recursive: true })
-    mkdirSync(join(root, 'repos', 'app'), { recursive: true })
-
-    const codexHome = join(root, 'codex')
-    mkdirSync(join(codexHome, 'thread-writer-locks'), { recursive: true })
-    mkdirSync(join(root, 'user-data'), { recursive: true })
-    const earlierWritten = new Date('2026-01-01T08:00:00.000Z')
-    const workspaceCreatedAt = Date.parse('2026-01-01T10:00:00.000Z')
-    const currentWritten = new Date('2026-01-01T12:00:00.000Z')
-
-    const writeAt = (path: string, contents: string, at: Date): string => {
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, contents)
-      utimesSync(path, at, at)
-      return path
-    }
-
-    // Earlier workspace's kept transcript at the same path (written before the new workspace existed).
-    const earlierAtReusedPath = writeAt(
-      join(codexHome, ...DATED, NAME('1')),
-      rollout(reusedPath, [reusedPath]),
-      earlierWritten
-    )
-    // Current deleted workspace's own transcript (written after workspaceCreatedAt, > 1h before NOW).
-    const currentAtReusedPath = writeAt(
-      join(codexHome, ...DATED, NAME('2')),
-      rollout(reusedPath, [reusedPath]),
-      currentWritten
-    )
-    // Another already-deleted workspace's transcript: must stay untouched until explicit backfill.
-    const otherGoneTranscript = writeAt(
-      join(codexHome, ...DATED, NAME('3')),
-      rollout(otherGone, [otherGone]),
-      currentWritten
-    )
-    // Live workspace's transcript: never touched.
-    const liveTranscript = writeAt(
-      join(codexHome, ...DATED, NAME('4')),
-      rollout(live, [live]),
-      currentWritten
-    )
-
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only these store methods
-    const store = {
-      getRepos: () => [
-        {
-          id: 'app',
-          path: join(root, 'repos', 'app'),
-          displayName: 'app',
-          badgeColor: '',
-          addedAt: 0
-        }
-      ],
-      getAllWorktreeMeta: () => ({ [`app::${live}`]: { displayName: 'live' } }),
-      getFolderWorkspaces: () => [],
-      getSettings: () => ({
-        workspaceDir: join(root, 'workspaces'),
-        nestWorkspaces: true,
-        workspaceDirHistory: []
-      })
-    } as unknown as RuntimeStore
-
-    const mkSession = (filePath: string, cwd: string, at: Date): AiVaultSession =>
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only the fields set here
-      ({
-        agent: 'codex',
-        sessionId: filePath,
-        filePath,
-        cwd,
-        createdAt: at.toISOString(),
-        modifiedAt: at.toISOString(),
-        executionHostId: 'local'
-      }) as AiVaultSession
-
-    const listedScopePaths: string[][] = []
-    const deletedTargets: string[] = []
-    const result = await sweepDeletedWorkspaceAgentTranscripts(
-      {
-        store,
-        now: NOW,
-        listSessions: async (scopePaths) => {
-          listedScopePaths.push(scopePaths)
-          return [
-            mkSession(earlierAtReusedPath, reusedPath, earlierWritten),
-            mkSession(currentAtReusedPath, reusedPath, currentWritten),
-            mkSession(otherGoneTranscript, otherGone, currentWritten),
-            mkSession(liveTranscript, live, currentWritten)
-          ]
-        },
-        deleteSessions: (targets, shouldDelete, stillGone) => {
-          deletedTargets.push(...targets.map((target) => target.filePath))
-          return deleteCodexRolloutsPermanently(
-            targets,
-            shouldDelete,
-            async () => ({ homes: [codexHome], protectedRoots: [] }),
-            undefined,
-            stillGone
-          )
-        },
-        isEnabled: () => true
-      },
-      {
-        worktreeId: `app::${reusedPath}`,
-        cwds: [reusedPath],
-        workspaceCreatedAt,
-        workspaceDeletedAt: Date.parse('2026-01-01T13:00:00.000Z')
-      }
-    )
-
-    expect(listedScopePaths.flat()).toContain(reusedPath)
-    expect(deletedTargets).toEqual([currentAtReusedPath])
-    expect(result.deleted).toBe(1)
-    expect(exists(currentAtReusedPath)).toBe(false)
-    expect(exists(earlierAtReusedPath)).toBe(true)
-    expect(exists(otherGoneTranscript)).toBe(true)
-    expect(exists(liveTranscript)).toBe(true)
-  })
-
-  it('defers recent transcripts until the 1-hour grace period elapses and shares one discovery across a batch', async () => {
-    root = mkdtempSync(join(tmpdir(), 'orca-batch-transcripts-'))
-    vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
-    const appWorkspaces = join(root, 'workspaces', 'app')
-    const live = join(appWorkspaces, 'live')
-    mkdirSync(live, { recursive: true })
-    mkdirSync(join(root, 'repos', 'app'), { recursive: true })
-    const codexHome = join(root, 'codex')
-    mkdirSync(join(codexHome, 'thread-writer-locks'), { recursive: true })
-    mkdirSync(join(root, 'user-data'), { recursive: true })
-
-    const createdAt = Date.parse('2026-01-01T10:00:00.000Z')
-    const recentWritten = new Date('2026-01-01T11:30:00.000Z')
-    const deleteAt = Date.parse('2026-01-01T11:35:00.000Z')
-    const afterGrace = Date.parse('2026-01-01T12:35:00.000Z')
-
-    const gonePaths = Array.from({ length: 10 }, (_, idx) => join(appWorkspaces, `wt-${idx}`))
-    const files = gonePaths.map((path, idx) => {
-      const file = join(codexHome, ...DATED, NAME(String(idx)))
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, rollout(path, [path]))
-      utimesSync(file, recentWritten, recentWritten)
-      return { path, file }
-    })
-
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only these store methods
-    const store = {
-      getRepos: () => [
-        {
-          id: 'app',
-          path: join(root, 'repos', 'app'),
-          displayName: 'app',
-          badgeColor: '',
-          addedAt: 0
-        }
-      ],
-      getAllWorktreeMeta: () => ({ [`app::${live}`]: { displayName: 'live' } }),
-      getFolderWorkspaces: () => [],
-      getSettings: () => ({
-        workspaceDir: join(root, 'workspaces'),
-        nestWorkspaces: true,
-        workspaceDirHistory: []
-      })
-    } as unknown as RuntimeStore
-
-    const sessions = files.map(
-      ({ path, file }) =>
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only the fields set here
-        ({
-          agent: 'codex',
-          sessionId: file,
-          filePath: file,
-          cwd: path,
-          createdAt: recentWritten.toISOString(),
-          modifiedAt: recentWritten.toISOString(),
-          executionHostId: 'local'
-        }) as AiVaultSession
-    )
-    const targets = gonePaths.map((path) => ({
-      worktreeId: `app::${path}`,
-      cwds: [path],
-      workspaceCreatedAt: createdAt,
-      workspaceDeletedAt: deleteAt
-    }))
-
-    let listCalls = 0
-    const first = await sweepDeletedWorkspaceAgentTranscriptsBatch(
-      {
-        store,
-        now: deleteAt,
-        listSessions: async () => {
-          listCalls += 1
-          return sessions
-        },
-        deleteSessions: (batch, shouldDelete, stillGone) =>
-          deleteCodexRolloutsPermanently(
-            batch,
-            shouldDelete,
-            async () => ({ homes: [codexHome], protectedRoots: [] }),
-            undefined,
-            stillGone
-          ),
-        isEnabled: () => true
-      },
-      targets
-    )
-
-    // One shared discovery pass for all 10 workspaces; all 10 recent transcripts deferred until grace expires.
-    expect(listCalls).toBe(1)
-    expect(first.deleted).toBe(0)
-    expect(first.deferred).toHaveLength(10)
-    expect(first.deferred[0]?.retryAfter).toBe(recentWritten.getTime() + 60 * 60 * 1000)
-
-    // Once the 1-hour grace period elapses, one shared batch pass deletes all 10.
-    const second = await sweepDeletedWorkspaceAgentTranscriptsBatch(
-      {
-        store,
-        now: afterGrace,
-        listSessions: async () => {
-          listCalls += 1
-          return sessions
-        },
-        deleteSessions: (batch, shouldDelete, stillGone) =>
-          deleteCodexRolloutsPermanently(
-            batch,
-            shouldDelete,
-            async () => ({ homes: [codexHome], protectedRoots: [] }),
-            undefined,
-            stillGone
-          ),
-        isEnabled: () => true
-      },
-      first.deferred
-    )
-
-    expect(listCalls).toBe(2)
-    expect(second.deleted).toBe(10)
-    expect(second.deferred).toHaveLength(0)
-    for (const { file } of files) {
-      expect(exists(file)).toBe(false)
-    }
-  })
-
-  it('never deletes a later workspace transcript at a reused path on deferred retry', async () => {
-    root = mkdtempSync(join(tmpdir(), 'orca-deleted-at-bound-'))
-    vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
-    const appWorkspaces = join(root, 'workspaces', 'app')
-    const live = join(appWorkspaces, 'live')
-    const reusedPath = join(appWorkspaces, 'alpha')
-    mkdirSync(live, { recursive: true })
-    mkdirSync(join(root, 'repos', 'app'), { recursive: true })
-    const codexHome = join(root, 'codex')
-    mkdirSync(join(codexHome, 'thread-writer-locks'), { recursive: true })
-    mkdirSync(join(root, 'user-data'), { recursive: true })
-
-    const aCreatedAt = Date.parse('2026-01-01T10:00:00.000Z')
-    const aWritten = new Date('2026-01-01T10:50:00.000Z')
-    const aDeletedAt = Date.parse('2026-01-01T11:00:00.000Z')
-    // Workspace B was recreated at the same path after A was deleted, then deleted with cleanup off.
-    const bWritten = new Date('2026-01-01T11:15:00.000Z')
-    const retryNow = Date.parse('2026-01-01T13:00:00.000Z')
-
-    const writeAt = (path: string, contents: string, at: Date): string => {
-      mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, contents)
-      utimesSync(path, at, at)
-      return path
-    }
-    const aTranscript = writeAt(
-      join(codexHome, ...DATED, NAME('1')),
-      rollout(reusedPath, [reusedPath]),
-      aWritten
-    )
-    const bTranscript = writeAt(
-      join(codexHome, ...DATED, NAME('2')),
-      rollout(reusedPath, [reusedPath]),
-      bWritten
-    )
-
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only these store methods
-    const store = {
-      getRepos: () => [
-        {
-          id: 'app',
-          path: join(root, 'repos', 'app'),
-          displayName: 'app',
-          badgeColor: '',
-          addedAt: 0
-        }
-      ],
-      getAllWorktreeMeta: () => ({ [`app::${live}`]: { displayName: 'live' } }),
-      getFolderWorkspaces: () => [],
-      getSettings: () => ({
-        workspaceDir: join(root, 'workspaces'),
-        nestWorkspaces: true,
-        workspaceDirHistory: []
-      })
-    } as unknown as RuntimeStore
-
-    const mkSession = (filePath: string, at: Date): AiVaultSession =>
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only the fields set here
-      ({
-        agent: 'codex',
-        sessionId: filePath,
-        filePath,
-        cwd: reusedPath,
-        createdAt: at.toISOString(),
-        modifiedAt: at.toISOString(),
-        executionHostId: 'local'
-      }) as AiVaultSession
-
-    const result = await sweepDeletedWorkspaceAgentTranscripts(
-      {
-        store,
-        now: retryNow,
-        listSessions: async () => [
-          mkSession(aTranscript, aWritten),
-          mkSession(bTranscript, bWritten)
-        ],
-        deleteSessions: (targets, shouldDelete, stillGone) =>
-          deleteCodexRolloutsPermanently(
-            targets,
-            shouldDelete,
-            async () => ({ homes: [codexHome], protectedRoots: [] }),
-            undefined,
-            stillGone
-          ),
-        isEnabled: () => true
-      },
-      {
-        worktreeId: `app::${reusedPath}`,
-        cwds: [reusedPath],
-        workspaceCreatedAt: aCreatedAt,
-        workspaceDeletedAt: aDeletedAt
-      }
-    )
-
-    expect(result.deleted).toBe(1)
-    expect(exists(aTranscript)).toBe(false)
-    expect(exists(bTranscript)).toBe(true)
-  })
-
-  it('scopes by workspace parent for 65+ and 200+ targets so discovery runs once', async () => {
-    root = mkdtempSync(join(tmpdir(), 'orca-large-batch-scope-'))
-    vi.stubEnv('ORCA_USER_DATA_PATH', join(root, 'user-data'))
-    const appWorkspaces = join(root, 'workspaces', 'app')
-    const live = join(appWorkspaces, 'live')
-    mkdirSync(live, { recursive: true })
-    mkdirSync(join(root, 'repos', 'app'), { recursive: true })
-    const codexHome = join(root, 'codex')
-    mkdirSync(join(codexHome, 'thread-writer-locks'), { recursive: true })
-    mkdirSync(join(root, 'user-data'), { recursive: true })
-
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only these store methods
-    const store = {
-      getRepos: () => [
-        {
-          id: 'app',
-          path: join(root, 'repos', 'app'),
-          displayName: 'app',
-          badgeColor: '',
-          addedAt: 0
-        }
-      ],
-      getAllWorktreeMeta: () => ({ [`app::${live}`]: { displayName: 'live' } }),
-      getFolderWorkspaces: () => [],
-      getSettings: () => ({
-        workspaceDir: join(root, 'workspaces'),
-        nestWorkspaces: true,
-        workspaceDirHistory: []
-      })
-    } as unknown as RuntimeStore
-
-    const createdAt = Date.parse('2026-01-01T10:00:00.000Z')
-    const deletedAt = Date.parse('2026-01-01T13:00:00.000Z')
-    const untargetedGone = join(appWorkspaces, 'untargeted-old-gone')
-    const untargetedFile = write(
-      join(codexHome, ...DATED, NAME('9')),
-      rollout(untargetedGone, [untargetedGone])
-    )
-
-    for (const count of [65, 200]) {
-      const targets = Array.from({ length: count }, (_, idx) => {
-        const path = join(appWorkspaces, `bulk-${count}-${idx}`)
-        return {
-          worktreeId: `app::${path}`,
-          cwds: [path],
-          workspaceCreatedAt: createdAt,
-          workspaceDeletedAt: deletedAt
-        }
-      })
-      const targetFile = write(
-        join(codexHome, ...DATED, NAME(count === 65 ? '5' : '6')),
-        rollout(targets[0].cwds[0], [targets[0].cwds[0]])
-      )
-
-      const calls: string[][] = []
-      const result = await sweepDeletedWorkspaceAgentTranscriptsBatch(
-        {
-          store,
-          now: NOW,
-          listSessions: async (scopePaths) => {
-            calls.push(scopePaths)
-            return [
-              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only the fields set here
-              {
-                agent: 'codex',
-                sessionId: targetFile,
-                filePath: targetFile,
-                cwd: targets[0].cwds[0],
-                createdAt: WRITTEN.toISOString(),
-                modifiedAt: WRITTEN.toISOString(),
-                executionHostId: 'local'
-              } as AiVaultSession,
-              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the sweep reads only the fields set here
-              {
-                agent: 'codex',
-                sessionId: untargetedFile,
-                filePath: untargetedFile,
-                cwd: untargetedGone,
-                createdAt: WRITTEN.toISOString(),
-                modifiedAt: WRITTEN.toISOString(),
-                executionHostId: 'local'
-              } as AiVaultSession
-            ]
-          },
-          deleteSessions: (batch, shouldDelete, stillGone) =>
-            deleteCodexRolloutsPermanently(
-              batch,
-              shouldDelete,
-              async () => ({ homes: [codexHome], protectedRoots: [] }),
-              undefined,
-              stillGone
-            ),
-          isEnabled: () => true
-        },
-        targets
-      )
-
-      expect(calls).toHaveLength(1)
-      expect(calls[0]).toContain(appWorkspaces)
-      expect(result.deleted).toBe(1)
-      expect(exists(targetFile)).toBe(false)
-      expect(exists(untargetedFile)).toBe(true)
-    }
-  })
-})
-
-/** Dangling links count: they block the name for later links. */
 function exists(path: string): boolean {
   try {
     lstatSync(path)

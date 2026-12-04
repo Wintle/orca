@@ -47,6 +47,7 @@ export type CodexRolloutDeleteOptions = {
   writerLocks?: CodexWriterLockSession
   kept?: CodexRolloutDeleteKeptCounts
   signal?: AbortSignal
+  estimate?: boolean
 }
 
 type DeleteOutcome = 'done' | { waitOn: RolloutWaitKey }
@@ -63,13 +64,15 @@ type DeleteRolloutContext = {
   deletedPaths: string[]
   released: RolloutWaitKey[]
   signal?: AbortSignal
+  estimatedStems: Set<string> | null
 }
 
 async function deleteRollout(
   target: RolloutTarget,
   ctx: DeleteRolloutContext
 ): Promise<DeleteOutcome> {
-  const release = await holdCodexRolloutForDeletion(target.filePath)
+  ctx.signal?.throwIfAborted()
+  const release = ctx.estimatedStems ? null : await holdCodexRolloutForDeletion(target.filePath)
   try {
     const listed = await ctx.listHomes()
     const { homes } = listed
@@ -77,6 +80,9 @@ async function deleteRollout(
     if (!stem) {
       ctx.kept.invalidStem += 1
       ctx.result.failed += 1
+      return 'done'
+    }
+    if (ctx.estimatedStems?.has(stem)) {
       return 'done'
     }
     if (await ctx.writerLocks.isOpen(homes, stem, ctx.signal)) {
@@ -151,12 +157,23 @@ async function deleteRollout(
         protectedRoots,
         isOpen: () => ctx.writerLocks.isOpen(homes, stem, ctx.signal),
         ...unlinkGuard,
-        onRemoved: (state) => {
-          removed.push(state)
-          ctx.deletedPaths.push(state.path)
-        }
+        estimate: ctx.estimatedStems !== null,
+        onRemoved: ctx.estimatedStems
+          ? undefined
+          : (state) => {
+              removed.push(state)
+              ctx.deletedPaths.push(state.path)
+            }
       })
       outcome = unlinked.outcome
+      if (ctx.estimatedStems) {
+        if (outcome === 'ok' && unlinked.removed.length > 0) {
+          ctx.estimatedStems.add(stem)
+          removed.push(...unlinked.removed)
+        }
+        // A read-only estimate leaves referenced parents and lock files alone.
+        return 'done'
+      }
     } finally {
       ctx.result.freedBytes += freedBytesOf(removed)
     }
@@ -194,7 +211,7 @@ async function deleteRollout(
     console.warn('[workspace-cleanup] Failed to delete Codex rollout:', target.filePath, error)
     ctx.result.failed += 1
   } finally {
-    release()
+    release?.()
   }
   return 'done'
 }
@@ -231,6 +248,7 @@ export async function deleteCodexRolloutsPermanently(
   const referenceScope = options.referenceScope ?? 'backfill'
   const writerLocks = options.writerLocks ?? createCodexWriterLockSession()
   const historyModes = new Map<string, RolloutHistoryMode>()
+  const estimatedStems = options.estimate ? new Set<string>() : null
   let ownedReferences: CodexRolloutHistoryReferences | null = null
 
   try {
@@ -242,7 +260,7 @@ export async function deleteCodexRolloutsPermanently(
         }
         return []
       })
-    if (initialHomes.length > 0) {
+    if (!estimatedStems && initialHomes.length > 0) {
       const sweepIds = targets.flatMap((target) => extractCodexLockIds(target.filePath))
       await writerLocks.prepare(initialHomes, sweepIds, options.signal)
     }
@@ -277,7 +295,8 @@ export async function deleteCodexRolloutsPermanently(
         kept,
         deletedPaths,
         released,
-        signal: options.signal
+        signal: options.signal,
+        estimatedStems
       }
       for (const target of pending) {
         const outcome = await deleteRollout(target, ctx)

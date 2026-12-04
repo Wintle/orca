@@ -4,10 +4,6 @@ import type {
   WorkspaceCleanupRunTrigger
 } from '../../../../shared/workspace-cleanup/workspace-cleanup-run'
 import { deleteChatHistoryOfDeletedWorkspaces } from './deleted-workspace-chat-history'
-import {
-  startDeletedWorkspaceTranscriptCleanup,
-  stopDeletedWorkspaceTranscriptCleanup
-} from './deleted-workspace-agent-transcripts'
 import { reportDeletedChatsSweep } from '../../../telemetry/deleted-chats-telemetry'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 
@@ -42,23 +38,18 @@ export class ChatHistorySweepSchedule {
     private readonly signal: AbortSignal,
     private readonly subscribeCopied: SubscribeCopied = subscribeHostCopied
   ) {
-    signal.addEventListener(
-      'abort',
-      () => {
-        this.leaveSkipped([])
-        stopDeletedWorkspaceTranscriptCleanup(this.store)
-      },
-      { once: true }
-    )
-    startDeletedWorkspaceTranscriptCleanup(this.store)
+    signal.addEventListener('abort', () => this.leaveSkipped([]), { once: true })
   }
 
-  /** Which background-swept parts are on: agent transcripts are deleted with their workspace, not on a background sweep. */
-  enabledParts(): ReadonlySet<'orca-chats'> {
+  /** Which parts are on: turning on another part sweeps again, even while one already was. */
+  enabledParts(): ReadonlySet<'orca-chats' | 'transcripts'> {
     const settings = this.store.getSettings()
-    const parts = new Set<'orca-chats'>()
+    const parts = new Set<'orca-chats' | 'transcripts'>()
     if (settings.deleteOrcaChatsWithWorkspace === true) {
       parts.add('orca-chats')
+    }
+    if (settings.deleteAgentTranscriptsWithWorkspace === true) {
+      parts.add('transcripts')
     }
     return parts
   }
@@ -96,14 +87,13 @@ export class ChatHistorySweepSchedule {
       const started = performance.now()
       const { transcripts, orcaChats } = await deleteChatHistoryOfDeletedWorkspaces(
         this.store,
-        signal,
-        { includeTranscripts: false }
+        signal
       )
       this.lastSweptAt = now
       reportDeletedChatsSweep({
         trigger,
         orcaChatsOn: settings.deleteOrcaChatsWithWorkspace === true,
-        transcriptsOn: false,
+        transcriptsOn: settings.deleteAgentTranscriptsWithWorkspace === true,
         orcaChats,
         transcripts,
         elapsedMs: performance.now() - started
@@ -196,12 +186,12 @@ export class ChatHistorySweepSchedule {
       const { transcripts, orcaChats } = await deleteChatHistoryOfDeletedWorkspaces(
         this.store,
         this.signal,
-        { onlyOrcaChats: ids, includeTranscripts: false }
+        ids
       )
       reportDeletedChatsSweep({
         trigger: 'retry',
         orcaChatsOn: true,
-        transcriptsOn: false,
+        transcriptsOn: settings.deleteAgentTranscriptsWithWorkspace === true,
         orcaChats,
         transcripts,
         elapsedMs: performance.now() - started

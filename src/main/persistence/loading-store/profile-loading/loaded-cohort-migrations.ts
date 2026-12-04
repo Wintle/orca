@@ -201,44 +201,21 @@ export class LoadedCohortMigrationOperations {
       isRecord(savedProfile) && isRecord(savedProfile.settings) ? savedProfile.settings : undefined
     const combined = saved?.deleteChatHistoryWithWorkspace === true
     if (typeof saved?.deleteOrcaChatsWithWorkspace === 'boolean') {
-      const legacyTranscripts = saved.deleteAgentTranscriptsWithWorkspace === true
-      const perWorkspace = saved.deleteAgentTranscriptsOnWorkspaceDelete === true
-      // An older build wrote explicit `false` after a downgrade toggle: honor it and never re-enable.
-      if (perWorkspace && saved.deleteAgentTranscriptsWithWorkspace === false) {
-        this.runtime.loadNeedsSave = true
-        return {
-          ...state,
-          settings: {
-            ...state.settings,
-            deleteAgentTranscriptsOnWorkspaceDelete: false
-          }
-        }
-      }
-      const both = saved.deleteOrcaChatsWithWorkspace && legacyTranscripts
+      const both =
+        saved.deleteOrcaChatsWithWorkspace && saved.deleteAgentTranscriptsWithWorkspace === true
       // A combined switch that no longer says "both on" was changed by an older build since.
-      if (combined !== both) {
-        this.runtime.loadNeedsSave = true
-        return {
-          ...state,
-          settings: {
-            ...state.settings,
-            deleteOrcaChatsWithWorkspace: combined,
-            deleteAgentTranscriptsWithWorkspace: combined,
-            ...(perWorkspace ? { deleteAgentTranscriptsOnWorkspaceDelete: combined } : {})
-          }
+      if (combined === both) {
+        return state
+      }
+      this.runtime.loadNeedsSave = true
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          deleteOrcaChatsWithWorkspace: combined,
+          deleteAgentTranscriptsWithWorkspace: combined
         }
       }
-      if (legacyTranscripts && saved.deleteAgentTranscriptsOnWorkspaceDelete === undefined) {
-        this.runtime.loadNeedsSave = true
-        return {
-          ...state,
-          settings: {
-            ...state.settings,
-            deleteAgentTranscriptsOnWorkspaceDelete: true
-          }
-        }
-      }
-      return state
     }
     const fresh = !isRecord(savedProfile) || isTelemetryOnlyProfile(savedProfile)
     this.runtime.loadNeedsSave = true

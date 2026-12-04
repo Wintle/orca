@@ -107,6 +107,7 @@ export function createCodexRolloutHistoryReferencesClient(
   const pending = new Map<number, Pending>()
   let nextId = 0
   let worker: ReferencesWorker | null = null
+  let closing: Promise<void> | undefined
   let failure: Error | null = null
   const scannedHomes = new Map<string, { complete: boolean; absentRoots: string[] }>()
   let cachedReasons: readonly CodexForkIndexIncompleteReason[] | null = null
@@ -209,12 +210,16 @@ export function createCodexRolloutHistoryReferencesClient(
         })
       }
     },
-    close: async () => {
+    close: () => {
+      if (closing) {
+        return closing
+      }
       signal.removeEventListener('abort', onAbort)
       const active = worker
       worker = null
-      failure ??= new Error('Codex rollout references closed')
-      await active?.terminate()
+      fail(new Error('Codex rollout references closed'))
+      closing = active?.terminate().then(() => undefined) ?? Promise.resolve()
+      return closing
     }
   }
 }

@@ -13,12 +13,10 @@ import {
 } from '../../../../shared/perf-notices/perf-notice-settings'
 import { canShowPerfNotice, restPerfNotice } from './perf-notice-ledger'
 import {
-  CODEX_HISTORY_NOTICE_BYTES,
+  type CodexHistoryNoticeReading,
   isDiskAlmostFull
 } from '../../../../shared/diagnostics/perf-notice-signals'
 import { HIDDEN_TAB_MIN } from './perf-notice-rules'
-import type { CodexHistoryDiskUsage } from '../../../../shared/workspace-cleanup/codex-history-disk-usage'
-import { isDeleteAgentTranscriptsEnabled } from '../../../../shared/settings/workspace-chat-history-settings'
 import { memorySaverHours, showPerfNotice, type PerfNotice } from './perf-notice-toast'
 
 const MINUTE = 60_000
@@ -39,7 +37,7 @@ function stillApplies(notice: PerfNotice): boolean {
     case 'hidden-browser-tabs':
       return settings?.browserGuestWorktreeRetentionBudget === false
     case 'codex-history':
-      return !isDeleteAgentTranscriptsEnabled(settings)
+      return settings?.deleteAgentTranscriptsWithWorkspace !== true
     case 'disk-almost-full':
       return true
   }
@@ -82,13 +80,12 @@ async function nextNotice(
   // budget can't bound it; the setting stays in Settings, but nothing walks history unasked.
   if (
     !isWindowsDesktopClient() &&
-    !isDeleteAgentTranscriptsEnabled(useAppStore.getState().settings) &&
+    useAppStore.getState().settings?.deleteAgentTranscriptsWithWorkspace !== true &&
     mayShow('codex-history', now)
   ) {
-    // Why: main keeps a large reading for an hour, so a busy user's next chance needs no new walk.
     tracking.codexHistoryReading = true
     tracking.codexHistoryLeft = false
-    let reading: CodexHistoryDiskUsage | null = null
+    let reading: CodexHistoryNoticeReading | null = null
     try {
       reading = await window.api.memory.readCodexHistory()
     } finally {
@@ -100,19 +97,18 @@ async function nextNotice(
       restPerfNotice('codex-history', Date.now(), 'abandoned')
       return null
     }
-    if (!reading || reading.bytes < CODEX_HISTORY_NOTICE_BYTES) {
-      // Why: each reading stats every rollout. A complete one under the threshold rests the notice a
-      // week; a failed or cut-short one proves nothing, so it waits a day before walking again.
+    if (reading?.status !== 'large') {
       restPerfNotice(
         'codex-history',
         Date.now(),
-        reading?.complete === true ? 'settled' : 'unknown'
+        reading?.status === 'small' ? 'settled' : 'unknown'
       )
       return null
     }
     if (!blocked()) {
-      return { id: 'codex-history', bytes: reading.bytes, complete: reading.complete }
+      return { id: 'codex-history', freeableBytes: reading.freeableBytes }
     }
+    restPerfNotice('codex-history', Date.now(), 'abandoned')
   }
   return null
 }
@@ -134,9 +130,9 @@ function startPerfNoticeLoop(): () => void {
   const blocked: Gate = () => isIdle() || isQuietTime()
   const clear = (): void => {
     // Why: a window that stops watching leaves the history walk, which stops once no reader waits.
-    if (tracking.codexHistoryReading) {
+    if (tracking.codexHistoryReading && !tracking.codexHistoryLeft) {
       tracking.codexHistoryLeft = true
-      void window.api.memory.releaseCodexHistory()
+      void window.api.memory.releaseCodexHistory().catch(() => undefined)
     }
     if (timer !== null) {
       clearTimeout(timer)

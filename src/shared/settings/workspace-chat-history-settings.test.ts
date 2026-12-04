@@ -30,38 +30,3 @@ it('keeps the parts a whole-settings write names, and follows an older client’
   )
   expect(chatHistoryDeletionUpdates(orcaOnly, {})).toEqual({})
 })
-
-it('keeps legacy keys off when enabling per-workspace deletion and never re-enables across downgrade round trips', () => {
-  // New build turns per-workspace transcript deletion on: legacy switch is omitted so downgrades never sweep old history.
-  const enabledOnNew = chatHistoryDeletionUpdates(orcaOnly, {
-    deleteAgentTranscriptsOnWorkspaceDelete: true
-  })
-  expect(enabledOnNew).toEqual({
-    deleteOrcaChatsWithWorkspace: true,
-    deleteAgentTranscriptsOnWorkspaceDelete: true,
-    deleteAgentTranscriptsWithWorkspace: undefined,
-    deleteChatHistoryWithWorkspace: false
-  })
-
-  // Downgraded build toggles the combined switch on, then off (leaving explicit false).
-  const reEnabledOnOld = chatHistoryDeletionUpdates(enabledOnNew, {
-    deleteChatHistoryWithWorkspace: true
-  })
-  const disabledOnOld = chatHistoryDeletionUpdates(reEnabledOnOld, {
-    deleteChatHistoryWithWorkspace: false
-  })
-  expect(disabledOnOld).toEqual({
-    deleteOrcaChatsWithWorkspace: false,
-    deleteAgentTranscriptsWithWorkspace: false,
-    deleteAgentTranscriptsOnWorkspaceDelete: false,
-    deleteChatHistoryWithWorkspace: false
-  })
-
-  // Upgrading back and writing the settings through keeps deletion off.
-  expect(chatHistoryDeletionUpdates(disabledOnOld, disabledOnOld)).toEqual({
-    deleteOrcaChatsWithWorkspace: false,
-    deleteAgentTranscriptsWithWorkspace: false,
-    deleteAgentTranscriptsOnWorkspaceDelete: false,
-    deleteChatHistoryWithWorkspace: false
-  })
-})

@@ -5,6 +5,10 @@ export type PerfNoticeSignals = {
 
 export type PerfNoticeDisk = { freeBytes: number; totalBytes: number }
 
+export type CodexHistoryNoticeReading =
+  | { status: 'small' | 'unknown' }
+  | { status: 'large'; freeableBytes: number }
+
 const GB = 1024 ** 3
 
 /** The disk notice's 10 GB floor: Codex history this large is worth a suggestion. */

@@ -34,8 +34,6 @@ import {
   type BotAutomationIndex
 } from './workspace-cleanup-bot-automation-index'
 import { ChatHistorySweepSchedule } from './chat-history/chat-history-sweep-schedule'
-import { backfillDeletedWorkspaceAgentTranscripts } from './chat-history/deleted-workspace-transcript-backfill'
-import type { ChatHistorySweepResult } from './chat-history/deleted-workspace-chat-history'
 import { runWithGitCause } from '../../observability/git-operation-cause'
 import {
   WorkspaceCleanupGitEvidenceReuse,
@@ -65,6 +63,7 @@ function reusesEvidence(trigger: WorkspaceCleanupRunTrigger): boolean {
 }
 
 export class WorkspaceCleanupRunner {
+  private readonly deps: WorkspaceCleanupRunnerDeps
   private current: Promise<WorkspaceCleanupRun> | null = null
   private currentTrigger: WorkspaceCleanupRunTrigger | null = null
   private reportedRunning = false
@@ -81,7 +80,8 @@ export class WorkspaceCleanupRunner {
 
   private readonly chatHistory: ChatHistorySweepSchedule
 
-  constructor(private readonly deps: WorkspaceCleanupRunnerDeps) {
+  constructor(deps: WorkspaceCleanupRunnerDeps) {
+    this.deps = deps
     this.chatHistory = new ChatHistorySweepSchedule(deps.store, this.abort.signal)
   }
 
@@ -108,8 +108,8 @@ export class WorkspaceCleanupRunner {
     this.unsubscribe = null
     if (this.timer) {
       clearTimeout(this.timer)
-      this.timer = null
     }
+    this.timer = null
     this.nextRunAt = null
     this.abort.abort()
   }
@@ -126,13 +126,6 @@ export class WorkspaceCleanupRunner {
       await this.current.catch(() => undefined)
     }
     return this.current ?? this.track(this.execute(trigger), trigger)
-  }
-
-  /** One-shot backfill of Claude Code and Codex transcripts from already-deleted workspaces, run only on explicit consent. */
-  backfillAgentTranscripts(): Promise<ChatHistorySweepResult> {
-    return backfillDeletedWorkspaceAgentTranscripts(this.deps.store, this.abort.signal, (run) =>
-      this.record(run)
-    )
   }
 
   /** What a run would do now, removing nothing; `rules` previews other global rules. */
@@ -336,13 +329,5 @@ export class WorkspaceCleanupRunner {
       this.deps.runtime.notifyWorkspaceCleanupRunFinished(summary)
     }
     return run
-  }
-
-  private async record(run: WorkspaceCleanupRun): Promise<void> {
-    await appendWorkspaceCleanupRun(this.deps.historyDirectory, run).catch((error) => {
-      console.error('[workspace-cleanup] Could not save the run report', error)
-    })
-    const { rows: _rows, ...summary } = run
-    this.deps.runtime.notifyWorkspaceCleanupRunFinished(summary)
   }
 }

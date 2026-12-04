@@ -1,14 +1,9 @@
-import { useEffect, useState } from 'react'
-import { toast } from 'sonner'
+import { useState } from 'react'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { useAppStateValue } from '@/store/retained-views/app-state-view'
-import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
-import { runtimeTargetForOwnerEnvironment } from '@/runtime/rpc/targets/runtime-client-target'
 import type { GlobalSettings } from '../../../../../../shared/settings/global-settings-types'
 import type { HostOwnedSettingKey } from '../../../../../../shared/settings/host-owned-settings'
-import { isDeleteAgentTranscriptsEnabled } from '../../../../../../shared/settings/workspace-chat-history-settings'
-import { errorMessage } from '../../../../../../shared/errors/error-message'
 import { Button } from '../../../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
 import {
@@ -31,17 +26,6 @@ import {
 } from './delete-agent-history-search'
 import { useCodexHistoryDiskUsage } from './use-codex-history-disk-usage'
 import { matchesSettingsSearch } from '../../search/settings-search'
-import {
-  DeleteAgentHistoryBackfillDialog,
-  type DeleteAgentHistoryBackfillSource
-} from './DeleteAgentHistoryBackfillDialog'
-import {
-  clearDeleteAgentHistoryTurnOn,
-  getPendingDeleteAgentHistoryTurnOn,
-  subscribeDeleteAgentHistoryTurnOn,
-  type DeleteAgentHistoryBackfillRequest,
-  type DeleteAgentHistoryBackfillUsage
-} from './delete-agent-history-turn-on-request'
 
 type HistorySettingProps = { hostScope: SettingsHostScope; settings: GlobalSettings }
 
@@ -49,12 +33,10 @@ type HistorySettingProps = { hostScope: SettingsHostScope; settings: GlobalSetti
 export function DeleteAgentHistoryWithWorkspaceSetting(
   props: HistorySettingProps
 ): React.JSX.Element {
-  const scopeKey =
-    props.hostScope.target.kind === 'environment' ? props.hostScope.target.environmentId : 'local'
   return (
     <>
       <DeleteOrcaChatsSwitch {...props} />
-      <DeleteCliHistorySwitch key={scopeKey} {...props} />
+      <DeleteCliHistorySwitch {...props} />
     </>
   )
 }
@@ -81,174 +63,63 @@ function DeleteOrcaChatsSwitch(props: HistorySettingProps): React.JSX.Element {
   )
 }
 
-function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element | null {
-  const { hostScope, settings } = props
+function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element {
   const t = useTranslate()
   const search = getDeleteAgentHistorySearchEntry()
-  const updateSettingsOrThrow = useAppStore((state) => state.updateSettingsOrThrow)
-  const hostLabel = useSettingsHostLabel(hostScope.target)
+  const hostLabel = useSettingsHostLabel(props.hostScope.target)
   const query = useAppStateValue((state) => state.settingsSearchQuery)
-  const environmentId =
-    hostScope.target.kind === 'environment' ? hostScope.target.environmentId : null
   // The row stays mounted while search hides it, so the size is read only when it can be seen.
-  const diskUsage = useCodexHistoryDiskUsage(hostScope.target, matchesSettingsSearch(query, search))
-  const updateFailedMessage = t(
-    'components.settings.agents.deleteHistoryWithWorkspace.updateFailed',
-    "Couldn't update the setting on {{host}}.",
-    { host: hostLabel }
+  const diskUsage = useCodexHistoryDiskUsage(
+    props.hostScope.target,
+    matchesSettingsSearch(query, search)
   )
-  const backfillFailedMessage = t(
-    'components.settings.agents.deleteHistoryWithWorkspace.backfillFailed',
-    "Couldn't start deleting old history on {{host}}.",
-    { host: hostLabel }
-  )
-  const { setting, update } = useHostSetting({
-    owner: hostScope.target,
-    settingKey: 'deleteAgentTranscriptsOnWorkspaceDelete',
-    localSettings: {
-      ...settings,
-      deleteAgentTranscriptsOnWorkspaceDelete: isDeleteAgentTranscriptsEnabled(settings)
-    },
-    // The throwing variant, so a failed local save shows the toast instead of only logging.
-    updateLocalSettings: updateSettingsOrThrow,
-    updateFailedMessage
-  })
-  const [backfillPrompt, setBackfillPrompt] = useState<{
-    source: DeleteAgentHistoryBackfillSource
-    usage: DeleteAgentHistoryBackfillUsage | null
-  } | null>(null)
-
-  useEffect(() => {
-    if (environmentId !== null) {
-      return
-    }
-    const openFromToast = (request: DeleteAgentHistoryBackfillRequest): void => {
-      clearDeleteAgentHistoryTurnOn()
-      setBackfillPrompt({ source: 'toast', usage: request.usage ?? null })
-    }
-    const pending = getPendingDeleteAgentHistoryTurnOn()
-    if (pending) {
-      openFromToast(pending)
-    }
-    return subscribeDeleteAgentHistoryTurnOn(openFromToast)
-  }, [environmentId])
-
-  if (setting.state === 'unsupported') {
-    // An older remote host predates per-workspace deletion and still sweeps on enable, so ask first.
-    return <LegacyDeleteCliHistorySwitch {...props} />
-  }
-
-  const enabled = setting.state === 'ready' && setting.value
   const historySize = diskUsage && diskUsage.rollouts > 0 ? formatBytes(diskUsage.bytes) : null
-  const promptUsage =
-    backfillPrompt?.usage ??
-    (diskUsage && diskUsage.rollouts > 0
-      ? { bytes: diskUsage.bytes, complete: diskUsage.complete }
-      : null)
-
-  const handleToggle = (): void => {
-    if (enabled) {
-      void update(false)
-      return
-    }
-    void update(true).then((saved) => {
-      if (saved) {
-        setBackfillPrompt({
-          source: 'settings',
-          usage:
-            diskUsage && diskUsage.rollouts > 0
-              ? { bytes: diskUsage.bytes, complete: diskUsage.complete }
-              : null
-        })
-      }
-    })
-  }
-
-  const handleConfirmDeleteOldHistory = (): void => {
-    const target = runtimeTargetForOwnerEnvironment(environmentId)
-    void callRuntimeRpc(target, 'workspaceCleanup.backfillAgentTranscripts', undefined).catch(
-      (error: unknown) => {
-        toast.error(backfillFailedMessage, { description: errorMessage(error) })
-      }
-    )
-  }
-
-  return (
-    <>
-      <SearchableSetting {...search}>
-        <SettingsSwitchRow
-          label={
-            <SettingsTitleWithBadge
-              title={<span className="inline-block align-middle">{search.title}</span>}
-            >
-              {historySize && diskUsage ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    {/* Focusable so keyboard users reach the explanation too. */}
-                    <span
-                      tabIndex={0}
-                      className="ml-2 inline-flex rounded-full align-middle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <SettingsBadge tone="muted" className="wrap-anywhere">
-                        {diskUsage.complete
-                          ? t(
-                              'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryBadge',
-                              'Codex history: {{size}}',
-                              { size: historySize }
-                            )
-                          : t(
-                              'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryBadgeAtLeast',
-                              'Codex history: {{size}}+',
-                              { size: historySize }
-                            )}
-                      </SettingsBadge>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="max-w-72">
-                    {diskUsage.complete
-                      ? t(
-                          'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryTooltip',
-                          'Space Codex uses for its own chat history on {{host}}, including chats from workspaces you still have.',
-                          { host: hostLabel }
-                        )
-                      : t(
-                          'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryTooltipAtLeast',
-                          'Codex uses at least this much space for its own chat history on {{host}}, including chats from workspaces you still have.',
-                          { host: hostLabel }
-                        )}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-            </SettingsTitleWithBadge>
-          }
-          description={search.description}
-          checked={enabled}
-          disabled={setting.state !== 'ready' || !hostScope.available}
-          onChange={handleToggle}
-          ariaLabel={search.title}
-        />
-      </SearchableSetting>
-      <DeleteAgentHistoryBackfillDialog
-        open={backfillPrompt !== null}
-        source={backfillPrompt?.source ?? 'settings'}
-        hostLabel={hostLabel}
-        usage={promptUsage}
-        onClose={() => setBackfillPrompt(null)}
-        onConfirmDeleteOldHistory={handleConfirmDeleteOldHistory}
-      />
-    </>
-  )
-}
-
-/** Older remote hosts that predate per-workspace deletion still sweep old history immediately on enable. */
-function LegacyDeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element {
-  const t = useTranslate()
   return (
     <HistoryDeletionSwitch
       {...props}
       settingKey="deleteAgentTranscriptsWithWorkspace"
-      search={getDeleteAgentHistorySearchEntry()}
+      search={search}
       whenUnsupported={null}
+      detail={
+        historySize && diskUsage ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* Focusable so keyboard users reach the explanation too. */}
+              <span
+                tabIndex={0}
+                className="ml-2 inline-flex rounded-full align-middle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <SettingsBadge tone="muted" className="wrap-anywhere">
+                  {diskUsage.complete
+                    ? t(
+                        'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryBadge',
+                        'Codex history: {{size}}',
+                        { size: historySize }
+                      )
+                    : t(
+                        'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryBadgeAtLeast',
+                        'Codex history: {{size}}+',
+                        { size: historySize }
+                      )}
+                </SettingsBadge>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-72">
+              {diskUsage.complete
+                ? t(
+                    'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryTooltip',
+                    'Space Codex uses for its own chat history on {{host}}, including chats from workspaces you still have.',
+                    { host: hostLabel }
+                  )
+                : t(
+                    'components.settings.agents.deleteHistoryWithWorkspace.codexHistoryTooltipAtLeast',
+                    'Codex uses at least this much space for its own chat history on {{host}}, including chats from workspaces you still have.',
+                    { host: hostLabel }
+                  )}
+            </TooltipContent>
+          </Tooltip>
+        ) : null
+      }
       confirmTitle={t(
         'components.settings.agents.deleteHistoryWithWorkspace.cliConfirmTitle',
         'Delete Claude Code and Codex history from deleted workspaces?'

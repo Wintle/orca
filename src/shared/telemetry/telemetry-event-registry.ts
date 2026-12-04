@@ -1,8 +1,3 @@
-import {
-  agentHistoryBackfillPromptOutcomeSchema,
-  perfNoticeOutcomeSchema,
-  perfNoticeShownSchema
-} from './schemas/telemetry-perf-notice-event-schemas'
 import { codexHistoryMoveStatusSchema } from './schemas/telemetry-codex-history-move-event-schemas'
 import { codexHistoryCopiesCleanupSchema } from './schemas/telemetry-codex-history-copies-event-schemas'
 import {
@@ -290,10 +285,6 @@ export const eventSchemas = {
 
   codex_history_move_status: codexHistoryMoveStatusSchema,
   codex_history_copies_cleanup: codexHistoryCopiesCleanupSchema,
-
-  perf_notice_shown: perfNoticeShownSchema,
-  perf_notice_outcome: perfNoticeOutcomeSchema,
-  agent_history_backfill_prompt_outcome: agentHistoryBackfillPromptOutcomeSchema,
 
   ...browserExtensionsEventSchemas
 } as const
