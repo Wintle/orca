@@ -1,34 +1,15 @@
-import {
-  accessSync,
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  type BigIntStats
-} from 'node:fs'
+import { accessSync, constants, lstatSync, type BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { Readable } from 'node:stream'
 import {
   CODEX_HISTORY_NOTICE_BYTES,
   type CodexHistoryNoticeReading
 } from '../../../../shared/diagnostics/perf-notice-signals'
-import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
-import { openDirectorySync } from '../../../../shared/open-directory'
 import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
 import { extractString } from '../../../../shared/text/trimmed-string'
 import { createAiVaultScopeCwdMatcher } from '../../../../shared/ai-vault/scanning/ai-vault-scope-cwd-match'
-import { parseJsonObject } from '../../../ai-vault/parsing/session-json-object'
-import { asRecord } from '../../../ai-vault/parsing/session-record-fields'
 import { readCodexNonUserOrigin } from '../../../ai-vault/scanners/codex/session-scanner-codex-non-user-origin'
 import { resolveHostCodexManagedHomeVerdict } from '../../../codex-accounts/managed-homes/host-codex-managed-home-ownership'
 import { codexPhysicalRolloutId } from '../../../native-chat/transcript-history/codex/codex-rollout-history-source'
-import {
-  readZstdTranscriptSlice,
-  zstdTranscriptStream
-} from '../../../native-chat/transcript-streaming/transcript-zstd-decompression'
 import {
   foldName,
   goneFolderKey,
@@ -36,10 +17,8 @@ import {
   isStillGone,
   listedLinksUnchanged,
   resolveListedFolders,
-  resolveWorkspaceParents,
-  withWorkspaceFolderReadBudget
+  resolveWorkspaceParents
 } from '../../../workspaces/cleanup/chat-history/deleted-workspace-folders'
-import { settleCodexSessionMeta } from '../cleanup/codex-rollout-history-base-header'
 import { createCodexRolloutForkLinks } from '../cleanup/codex-rollout-fork-links'
 import { codexRolloutThreadId, rolloutStem } from '../cleanup/codex-rollout-names'
 import {
@@ -47,17 +26,18 @@ import {
   resolveProtectedRoots
 } from '../cleanup/codex-rollout-protected-roots'
 import { extractCodexLockIds } from '../cleanup/codex-rollout-writer-lock'
-import { WRITER_LOCKS } from '../shared-store/codex-thread-writer-locks'
+import { withWorkspaceFolderReadBudget } from '../../../workspaces/cleanup/chat-history/workspace-folder-read-budget'
+import {
+  CHANGED,
+  STOP,
+  createCodexHistoryPreviewReader,
+  version
+} from './codex-history-preview-reader'
 import type { CodexHistoryPreviewRequest } from './codex-history-disk-usage-worker-protocol'
 
-const METADATA_BYTES = 4096
 const MAX_CANDIDATES = 20_000
-const STOP = Symbol('preview budget exhausted')
-const CHANGED = Symbol('preview inventory changed')
 
 type Rollout = { path: string; stat: BigIntStats; stem: string | null }
-const version = (stat: BigIntStats): string =>
-  [stat.dev, stat.ino, stat.size, stat.nlink, stat.mtimeNs, stat.ctimeNs].join(':')
 
 function copyGroup(name: string): string {
   return foldName(name.replace(/\.zst$|\.orca-legacy-copy\.(?:\d+|probe)$/i, ''))
@@ -70,103 +50,11 @@ export async function previewCodexHistory(
   minimumBytes = CODEX_HISTORY_NOTICE_BYTES
 ): Promise<CodexHistoryNoticeReading> {
   const now = Date.now()
-  const deadline = now + request.budget.timeMs
-  let stopAt = deadline
-  let entries = 0
+  const reader = createCodexHistoryPreviewReader(request, now)
+  const { checkpoint, probe, optional, directory, resolve, rememberDirectory, siblingNames } =
+    reader
   let total = 0
   let freeableBytes = 0
-  const checkpoint = (): void => {
-    if (Atomics.load(request.cancelled, 0) || Date.now() >= stopAt) {
-      throw STOP
-    }
-  }
-  const probe = <T>(operation: () => T): T => {
-    checkpoint()
-    return operation()
-  }
-  const optional = <T>(operation: () => T): T | null => {
-    try {
-      return probe(operation)
-    } catch (error) {
-      if (isDefinitiveAbsence(error)) {
-        return null
-      }
-      throw error
-    }
-  }
-  function* directory(path: string) {
-    const handle = probe(() => openDirectorySync(path))
-    try {
-      for (;;) {
-        if (entries >= request.budget.maxEntries) {
-          throw STOP
-        }
-        const entry = probe(() => handle.readSync())
-        if (!entry) {
-          return
-        }
-        entries++
-        yield entry
-      }
-    } finally {
-      handle.closeSync()
-    }
-  }
-  const aliases = new Map<string, string | null>()
-  const directoryVersions = new Map<string, string>()
-  const resolve = (path: string): string | null => {
-    const real = optional(() => realpathSync(path))
-    aliases.set(path, real)
-    return real
-  }
-  const rememberDirectory = (path: string): void => {
-    const stat = probe(() => lstatSync(path, { bigint: true }))
-    if (!stat.isDirectory() || probe(() => realpathSync(path)) !== path) {
-      throw CHANGED
-    }
-    const stamp = version(stat)
-    if (directoryVersions.has(path) && directoryVersions.get(path) !== stamp) {
-      throw CHANGED
-    }
-    directoryVersions.set(path, stamp)
-  }
-  const slab = Buffer.allocUnsafe(METADATA_BYTES)
-  const read = (path: string, stat?: BigIntStats, offset = 0): Buffer => {
-    const fd = probe(() =>
-      openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    )
-    try {
-      const current = probe(() => fstatSync(fd, { bigint: true }))
-      if (!current.isFile() || (stat && version(current) !== version(stat))) {
-        throw CHANGED
-      }
-      const size = Number(current.size)
-      const length = Math.min(METADATA_BYTES, size - offset)
-      const count = probe(() => readSync(fd, slab, 0, length, offset))
-      if (count !== length) {
-        throw CHANGED
-      }
-      return slab.subarray(0, count)
-    } finally {
-      closeSync(fd)
-    }
-  }
-  const listedNames = new Map<string, Set<string>>()
-  const siblingNames = {
-    holds: async (parent: string, name: string): Promise<boolean> => {
-      let names = listedNames.get(parent)
-      if (!names) {
-        const real = probe(() => realpathSync(parent))
-        rememberDirectory(real)
-        names = new Set<string>()
-        for (const entry of directory(real)) {
-          names.add(foldName(entry.name.trim()))
-        }
-        listedNames.set(parent, names)
-      }
-      return names.has(name)
-    }
-  }
   try {
     const discoveredHomes = [request.primaryHome, request.managedHome]
     const homes = new Set([...discoveredHomes, request.systemHome])
@@ -190,10 +78,7 @@ export async function previewCodexHistory(
           },
           {
             checkpoint,
-            readMarker: (path) => {
-              const marker = read(path)
-              return marker.length < METADATA_BYTES ? marker.toString('utf8') : ''
-            }
+            readMarker: reader.readMarker
           }
         )
         if (verdict.kind === 'indeterminate') {
@@ -281,47 +166,11 @@ export async function previewCodexHistory(
       throw CHANGED
     }
 
-    const locks = new Set<string>()
-    let lockFolders = 0
-    for (const home of homes) {
-      const path = join(home, WRITER_LOCKS)
-      const entry = optional(() => lstatSync(path))
-      const folder = resolve(path)
-      if (entry && !folder) {
-        throw CHANGED
-      }
-      if (folder && !directoryVersions.has(folder)) {
-        rememberDirectory(folder)
-        lockFolders++
-        for (const entry of directory(folder)) {
-          locks.add(entry.name)
-        }
-      }
-    }
-    if (lockFolders === 0) {
-      throw CHANGED
-    }
-
+    const locks = reader.readWriterLocks(homes)
     const forkLinks = createCodexRolloutForkLinks()
     const candidates: { file: Rollout; cwd: string }[] = []
     for (const file of rollouts) {
-      const compressed = file.path.endsWith('.zst')
-      const bytes = read(file.path, file.stat)
-      // Bound both the compressed input and decoded prefix. An incomplete frame cannot prove links.
-      const head = compressed
-        ? await readZstdTranscriptSlice(
-            zstdTranscriptStream(Readable.from([bytes])),
-            METADATA_BYTES
-          )
-        : bytes
-      const firstBreak = head.indexOf(10)
-      const record =
-        firstBreak > 0 && parseJsonObject(head.subarray(0, firstBreak).toString('utf8'))
-      const payload = record && record.type === 'session_meta' && asRecord(record.payload)
-      const links = payload && settleCodexSessionMeta(payload)
-      if (!payload || !links) {
-        throw CHANGED
-      }
+      const { compressed, payload, links } = await reader.readHeader(file.path, file.stat)
       const id = codexPhysicalRolloutId(file.path)!
       const thread = codexRolloutThreadId(file.path)!
       forkLinks.link(id, links.base, links.attachedTo, thread)
@@ -347,6 +196,9 @@ export async function previewCodexHistory(
     )
     if (!listed.complete) {
       throw CHANGED
+    }
+    for (const parent of request.parents) {
+      resolve(parent)
     }
     const parents = await withWorkspaceFolderReadBudget(checkpoint, () =>
       resolveWorkspaceParents(request.parents, listed)
@@ -378,8 +230,7 @@ export async function previewCodexHistory(
         return gone.get(cwd) ?? null
       })
 
-    // Reserve part of the same deadline for validating the snapshot after a partial tally.
-    stopAt = deadline - Math.min(500, request.budget.timeMs / 5)
+    reader.beginCandidateChecks()
     let checked = 0
     for (const { file, cwd } of candidates) {
       try {
@@ -397,9 +248,7 @@ export async function previewCodexHistory(
         if (!origin) {
           continue
         }
-        const offset = Math.max(0, Number(file.stat.size) - METADATA_BYTES)
-        const tail = read(file.path, file.stat, offset).toString('utf8')
-        const lastCwd = lastTurnCwd(tail, offset > 0)
+        const lastCwd = reader.readLastCwd(file.path, file.stat)
         if (!lastCwd || (await group(lastCwd)) !== origin) {
           continue
         }
@@ -423,46 +272,13 @@ export async function previewCodexHistory(
         }
       }
     }
-    stopAt = deadline
-    for (const [path, observed] of aliases) {
-      if (optional(() => realpathSync(path)) !== observed) {
-        throw CHANGED
-      }
-    }
-    for (const [path, observed] of directoryVersions) {
-      if (version(probe(() => lstatSync(path, { bigint: true }))) !== observed) {
-        throw CHANGED
-      }
-    }
+    reader.beginVerification()
     if (!(await withWorkspaceFolderReadBudget(checkpoint, () => listedLinksUnchanged(listed)))) {
       throw CHANGED
     }
-    checkpoint()
+    reader.verify()
     return { status: 'large', freeableBytes }
   } catch {
     return total >= minimumBytes ? { status: 'large', freeableBytes: 0 } : { status: 'unknown' }
   }
-}
-
-/** The sweep needs the latest recorded cwd. A bounded tail with no complete location cannot prove it. */
-function lastTurnCwd(tail: string, startsMidFile: boolean): string | null {
-  const lines = tail.split('\n')
-  for (let index = lines.length - 1; index >= (startsMidFile ? 1 : 0); index--) {
-    const line = lines[index]
-    if (!line.includes('"cwd"')) {
-      continue
-    }
-    const record = parseJsonObject(line)
-    if (record?.type !== 'turn_context' && record?.type !== 'session_meta') {
-      continue
-    }
-    const cwd = asRecord(record.payload)?.cwd
-    if (typeof cwd === 'string') {
-      // AI Vault picks the latest turn location, while unlink also checks later session metadata.
-      return record.type === 'turn_context' && isAbsolute(cwd) && extractString(cwd) === cwd
-        ? cwd
-        : null
-    }
-  }
-  return null
 }

@@ -8,18 +8,24 @@ import {
   writeFileSync,
   utimesSync
 } from 'node:fs'
+import type * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { previewCodexHistory } from './codex-history-preview'
 import type { CodexHistoryPreviewRequest } from './codex-history-disk-usage-worker-protocol'
 
-const held = vi.hoisted(() => ({
-  started: [] as string[],
-  block: null as { path: string; ready: () => void; release: Promise<void> } | null
-}))
+const held = vi.hoisted(
+  (): {
+    started: string[]
+    block: { path: string; ready: () => void; release: Promise<void> } | null
+  } => ({
+    started: [],
+    block: null
+  })
+)
 vi.mock('node:fs/promises', async (importOriginal) => {
-  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  const fs = await importOriginal<typeof fsPromises>()
   return {
     ...fs,
     lstat: async (...args: Parameters<typeof fs.lstat>) => {
@@ -76,7 +82,7 @@ function rollout(
     '01',
     `rollout-2025-09-01T01-00-00-${id(number)}.jsonl`
   )
-  const cwd = join(request.parents[0], 'gone-' + number)
+  const cwd = join(request.parents[0], `gone-${number}`)
   mkdirSync(dirname(path), { recursive: true })
   const header = {
     id: id(number),
@@ -180,5 +186,42 @@ it.skipIf(process.platform === 'win32')(
     symlinkSync(join(parent, 'gone-1'), link)
     released.resolve()
     expect(await running).toEqual({ status: 'large', freeableBytes: 0 })
+  }
+)
+
+it.skipIf(process.platform === 'win32')(
+  'discards a former workspace parent when its configured alias moves',
+  async () => {
+    const request = fixture()
+    rollout(request, 1)
+    const original = request.parents[0]
+    const alias = join(dirname(original), 'configured-workspace-parent')
+    const replacement = join(dirname(original), 'other-parent')
+    mkdirSync(join(replacement, 'gone-1'), { recursive: true })
+    symlinkSync(original, alias)
+    request.parents[0] = alias
+    const began = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    held.block = { path: join(original, 'gone-1'), ready: began.resolve, release: finish.promise }
+    const running = previewCodexHistory(request, 10, 1)
+    await began.promise
+    unlinkSync(alias)
+    symlinkSync(replacement, alias)
+    finish.resolve()
+    expect(await running).toEqual({ status: 'large', freeableBytes: 0 })
+  }
+)
+
+it.skipIf(process.platform === 'win32')(
+  'keeps bytes protected by writer locks with noncanonical case',
+  async () => {
+    const request = fixture()
+    const { bytes } = rollout(request, 1)
+    rollout(request, 2)
+    writeFileSync(join(request.primaryHome, 'thread-writer-locks', `${id(2)}.LOCK`), '')
+    expect(await previewCodexHistory(request, 10, 1)).toEqual({
+      status: 'large',
+      freeableBytes: bytes
+    })
   }
 )

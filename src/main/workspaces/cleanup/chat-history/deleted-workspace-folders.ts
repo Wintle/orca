@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { RuntimeStore } from '../../../runtime/construction/runtime-store-contract'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
@@ -10,28 +9,13 @@ import { isPathAbsentError } from '../../../filesystem/local-file-io/filesystem-
 import { readAllWorktreeMetaForHost } from '../../../persistence/host-qualified-worktree-meta'
 import { listWorkspaceCleanupOwnedRepos } from '../workspace-cleanup-host-evidence'
 import { FolderSiblingNames } from './gone-folder-sibling-names'
+import { budgetedWorkspaceFolderRead } from './workspace-folder-read-budget'
 
-const budget = new AsyncLocalStorage<() => void>()
-
-export function withWorkspaceFolderReadBudget<T>(
-  checkpoint: () => void,
-  run: () => Promise<T>
-): Promise<T> {
-  return budget.run(checkpoint, run)
-}
-
-function scopedRead<Value>(read: (path: string) => Promise<Value>) {
-  return (path: string): Promise<Value> => {
-    budget.getStore()?.()
-    return read(path)
-  }
-}
-
-const lstat = scopedRead((path) => fs.lstat(path))
-const readlink = scopedRead((path) => fs.readlink(path))
-const realpath = scopedRead((path) => fs.realpath(path))
-const readdir = scopedRead((path) => fs.readdir(path))
-const stat = scopedRead((path) => fs.stat(path, { bigint: true }))
+const lstat = budgetedWorkspaceFolderRead((path) => fs.lstat(path))
+const readlink = budgetedWorkspaceFolderRead((path) => fs.readlink(path))
+const realpath = budgetedWorkspaceFolderRead((path) => fs.realpath(path))
+const readdir = budgetedWorkspaceFolderRead((path) => fs.readdir(path))
+const stat = budgetedWorkspaceFolderRead((path) => fs.stat(path, { bigint: true }))
 
 // Folders are compared by filesystem identity, so symlinks, case and Unicode spellings are the OS's call.
 type Identity = string
@@ -45,11 +29,7 @@ async function provenIdentityOf(path: string): Promise<Identity | null | undefin
 }
 
 async function identityOf(path: string): Promise<Identity | null> {
-  // Bigint: NTFS file ids exceed 2^53 and would round together; inode 0 means no identity.
-  return stat(path).then(
-    (stats) => (stats.isDirectory() && stats.ino !== 0n ? `${stats.dev}:${stats.ino}` : null),
-    () => null
-  )
+  return (await provenIdentityOf(path)) ?? null
 }
 
 /** Whether the path exists: a permission or I/O error is `unknown`, never absence. */
