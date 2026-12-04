@@ -266,7 +266,8 @@ function runDeletedWorkspaceChatHistorySweep(
   }
   const writerLocks = createCodexWriterLockSession()
   const codexKept = createCodexRolloutDeleteKeptCounts()
-  const readHomes = () => listHostCodexRolloutHomes(store.getSettings())
+  const readHomes = () =>
+    listHostCodexRolloutHomes(store.getSettings(), { includeConfiguredHomes: !estimate })
   let frozenHomes: ReturnType<typeof readHomes> | undefined
   let forkScan: ReturnType<typeof references.scan> | undefined
   const listCodexHomes = estimate ? () => (frozenHomes ??= readHomes()) : readHomes
@@ -285,9 +286,12 @@ function runDeletedWorkspaceChatHistorySweep(
     listSessions: async (scopePaths, scanSignal) => {
       const { sessions } = await listAiVaultSessions(
         { unlimited: true, scopePaths, scopeOnly: true },
-        { signal: scanSignal }
+        {
+          signal: scanSignal,
+          codexHomePaths: estimate ? (await listCodexHomes()).homes : undefined
+        }
       )
-      return estimate ? sessions.filter(({ agent }) => agent === 'codex') : sessions
+      return sessions
     },
     deleteSessions: async (targets, shouldDelete, stillGone) => {
       const isCodex = (target: ChatHistoryTarget): boolean => target.agent === 'codex'

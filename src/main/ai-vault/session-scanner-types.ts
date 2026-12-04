@@ -22,6 +22,8 @@ export type AiVaultScanOptions = {
   qoderProjectsDir?: string
   codexSessionsDir?: string
   additionalCodexSessionsDirs?: readonly string[]
+  /** Host-provided Codex homes for the local workspace history estimate. */
+  codexOnly?: boolean
   // Override the default Codex home to test unprefixed resume commands without reading user data.
   defaultCodexHomeDir?: string
   wslHomeDirs?: readonly string[]

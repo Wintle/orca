@@ -3,6 +3,7 @@ import {
   resetAiVaultScannerBackgroundForTests,
   scanAiVaultSessionsInBackground
 } from '../scan-service/session-scanner-background'
+import { join } from 'node:path'
 import {
   carryOverUnconfirmedWslSessions,
   resetAiVaultWslSessionCarryover
@@ -70,17 +71,22 @@ let forcedRefreshEpoch = 0
 
 export async function listAiVaultSessions(
   args?: AiVaultListArgs,
-  options: { signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal; codexHomePaths?: readonly string[] } = {}
 ): Promise<AiVaultListResult> {
-  const key = aiVaultLocalScanScopeKey(args)
+  const { codexHomePaths } = options
+  const keyWithHomes = (key: string) =>
+    codexHomePaths ? JSON.stringify([key, codexHomePaths]) : key
+  const key = keyWithHomes(aiVaultLocalScanScopeKey(args))
   const depth = requestedAiVaultSessionDepth(args)
-  const scanKey = aiVaultLocalScanKey(args)
+  const scanKey = keyWithHomes(aiVaultLocalScanKey(args))
   const now = Date.now()
   if (args?.force === true) {
     clearAiVaultBackgroundRestartCircuit()
   }
   // A full list for the same paths holds every row a scope-only one would, so All -> Project needs no rescan.
-  const fullKey = args?.scopeOnly ? aiVaultLocalScanScopeKey({ ...args, scopeOnly: false }) : key
+  const fullKey = args?.scopeOnly
+    ? keyWithHomes(aiVaultLocalScanScopeKey({ ...args, scopeOnly: false }))
+    : key
   const cachedList =
     args?.force === true ? undefined : servingCachedList([key, fullKey], depth, args, now)
   if (cachedList) {
@@ -107,10 +113,19 @@ export async function listAiVaultSessions(
         throw new Error('Local scan progress was not created.')
       }
       const scope = await resolveAiVaultScopeRealPaths(args?.scopePaths ?? [])
-      const { roots, wslConfirmed } = await resolveLocalAiVaultScanRoots({
-        includeAntigravitySummaryReaders: true,
-        includeAntigravityIdeSessions: args?.includeAntigravityIdeSessions === true
-      })
+      const { roots, wslConfirmed } = codexHomePaths
+        ? {
+            roots: {
+              codexOnly: true,
+              additionalCodexSessionsDirs: codexHomePaths.map((home) => join(home, 'sessions')),
+              wslHomeDirs: []
+            },
+            wslConfirmed: true
+          }
+        : await resolveLocalAiVaultScanRoots({
+            includeAntigravitySummaryReaders: true,
+            includeAntigravityIdeSessions: args?.includeAntigravityIdeSessions === true
+          })
       const scanned = await scanAiVaultSessionsInBackground(
         {
           includeAntigravityIdeSessions: args?.includeAntigravityIdeSessions,
@@ -120,7 +135,7 @@ export async function listAiVaultSessions(
           scopeOnly: args?.scopeOnly,
           ...roots,
           // Listing only: search has no conversation to index in these sessions.
-          cursorAcpSessions: cursorChatAcpSessions()
+          cursorAcpSessions: codexHomePaths ? undefined : cursorChatAcpSessions()
         },
         scanSignal,
         scanProgress

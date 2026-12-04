@@ -109,7 +109,8 @@ export async function listHostCodexRolloutHomeSources(
  * homes, and reading them can boot it.
  */
 export async function listHostCodexRolloutHomes(
-  settings: Pick<GlobalSettings, 'codexSessionSourceHome'>
+  settings: Pick<GlobalSettings, 'codexSessionSourceHome'>,
+  { includeConfiguredHomes = true }: { includeConfiguredHomes?: boolean } = {}
 ): Promise<{ homes: string[]; protectedRoots: string[] }> {
   const { accounts } = await listHostCodexRolloutHomeSources(settings)
   const importFolder = resolveHostCodexSessionSourceHome(settings)
@@ -120,7 +121,7 @@ export async function listHostCodexRolloutHomes(
       getSystemCodexHomePath(),
       resolveOrcaManagedCodexHomePath(),
       ...(await ownedAccountHomes(accounts)),
-      ...configuredAdditionalCodexHomePaths()
+      ...(includeConfiguredHomes ? configuredAdditionalCodexHomePaths() : [])
     ]),
     // Kept even inside WSL: a host folder can link into it.
     protectedRoots:

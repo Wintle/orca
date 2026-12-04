@@ -24,17 +24,14 @@ function topLevelCwd(line: Buffer): string | null {
 /** The last cwd a JSONL transcript recorded, reading whole records back from its end. */
 export async function readLastRecordedCwd(
   filePath: string,
-  recordCwd: (line: Buffer) => string | null = topLevelCwd,
-  signal?: AbortSignal
+  recordCwd: (line: Buffer) => string | null = topLevelCwd
 ): Promise<string | null> {
-  signal?.throwIfAborted()
   const handle = await open(filePath, 'r')
   try {
     const { size } = await handle.stat()
     // Pieces of the record that straddles chunk boundaries, oldest first; joined once it is whole.
     let pieces: Buffer[] = []
     for (let end = size; end > 0 && size - end < MAX_SCAN_BYTES; end -= CHUNK_BYTES) {
-      signal?.throwIfAborted()
       const start = Math.max(0, end - CHUNK_BYTES)
       const chunk = Buffer.alloc(end - start)
       await handle.read(chunk, 0, chunk.length, start)

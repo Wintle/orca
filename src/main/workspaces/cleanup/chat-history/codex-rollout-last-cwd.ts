@@ -69,7 +69,10 @@ async function readLastArchivedRolloutCwd(
 function readLastRolloutCwd(filePath: string, signal?: AbortSignal): Promise<string | null> {
   return isZstdTranscriptPath(filePath)
     ? readLastArchivedRolloutCwd(filePath, signal)
-    : readLastRecordedCwd(filePath, codexRecordCwd, signal)
+    : readLastRecordedCwd(filePath, (line) => {
+        signal?.throwIfAborted()
+        return codexRecordCwd(line)
+      })
 }
 
 export function checkCodexRolloutStillIdleInGoneFolder(
