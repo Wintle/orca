@@ -58,5 +58,10 @@ export const EXACT_NODE_ENTRYPOINT_IDENTITIES: readonly {
     pattern: /(?:^|\/)node_modules\/command-code\/dist\/index\.mjs$/,
     agent: 'command-code',
     processName: 'command-code'
+  },
+  {
+    pattern: /(?:^|\/)node_modules\/@(?:minimax-ai|minimax)\/code\/cli\.js$/,
+    agent: 'minimax-code',
+    processName: 'minimax-code'
   }
 ]

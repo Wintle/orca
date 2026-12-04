@@ -8,6 +8,7 @@ export type TuiAgent =
   | 'opencode'
   | 'opencode2' // OpenCode 2 beta
   | 'mimo-code'
+  | 'minimax-code'
   | 'pi' // Pi (pi.dev)
   | 'omp' // OMP (omp.sh)
   | 'qoder'

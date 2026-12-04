@@ -20,6 +20,17 @@ function promptLaunch(
 }
 
 describe('argv prompt separator (#48072)', () => {
+  it('keeps a subcommand-shaped MiniMax Code prompt behind the separator', () => {
+    expect(
+      buildAgentStartupPlan({
+        agent: 'minimax-code',
+        prompt: 'exec the release plan',
+        cmdOverrides: {},
+        platform: 'darwin'
+      })?.launchCommand
+    ).toBe("mcode '--' 'exec the release plan'")
+  })
+
   it('ends option parsing so a trailing variadic flag cannot take the prompt', () => {
     expect(promptLaunch('--permission-mode auto --disallowedTools Agent', 'posix')).toBe(
       "claude '--permission-mode' 'auto' '--disallowedTools' 'Agent' '--' 'Reply OK'"
