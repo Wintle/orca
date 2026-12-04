@@ -25,7 +25,8 @@ import {
 import { cursorChatAcpSessions } from '../structured-sessions/cursor-chat-acp-sessions'
 import {
   attachAiVaultScopeCwdAliases,
-  resolveAiVaultScopeRealPaths
+  resolveAiVaultScopeRealPaths,
+  type AiVaultScopeRealPaths
 } from '../scope/session-scope-real-paths'
 import {
   startLocalAiVaultScanProgress,
@@ -71,11 +72,15 @@ let forcedRefreshEpoch = 0
 
 export async function listAiVaultSessions(
   args?: AiVaultListArgs,
-  options: { signal?: AbortSignal; codexHomePaths?: readonly string[] } = {}
+  options: {
+    signal?: AbortSignal
+    codexScope?: { homes: readonly string[]; paths: AiVaultScopeRealPaths }
+  } = {}
 ): Promise<AiVaultListResult> {
-  const { codexHomePaths } = options
+  const { codexScope } = options
+  const codexHomePaths = codexScope?.homes
   const keyWithHomes = (key: string) =>
-    codexHomePaths ? JSON.stringify([key, codexHomePaths]) : key
+    codexScope ? JSON.stringify([key, codexScope.homes, codexScope.paths]) : key
   const key = keyWithHomes(aiVaultLocalScanScopeKey(args))
   const depth = requestedAiVaultSessionDepth(args)
   const scanKey = keyWithHomes(aiVaultLocalScanKey(args))
@@ -112,7 +117,8 @@ export async function listAiVaultSessions(
       if (!scanProgress) {
         throw new Error('Local scan progress was not created.')
       }
-      const scope = await resolveAiVaultScopeRealPaths(args?.scopePaths ?? [])
+      const scope =
+        codexScope?.paths ?? (await resolveAiVaultScopeRealPaths(args?.scopePaths ?? []))
       const { roots, wslConfirmed } = codexHomePaths
         ? {
             roots: {

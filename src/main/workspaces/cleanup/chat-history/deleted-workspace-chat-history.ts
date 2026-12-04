@@ -10,6 +10,7 @@ import {
 } from '../../../../shared/execution-host/execution-host'
 import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
 import { listAiVaultSessions } from '../../../ai-vault/listing/cached-session-list'
+import { resolveAiVaultScopeRealPaths } from '../../../ai-vault/scope/session-scope-real-paths'
 import { deleteHostAiVaultSessionsPermanently } from '../../../ai-vault/deletion/host-session-delete'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { readListedFolders, readWorkspaceParents } from './deleted-workspace-folders'
@@ -284,12 +285,17 @@ function runDeletedWorkspaceChatHistorySweep(
       ? undefined
       : (targets) => prepareCodexRolloutWriterLocks(writerLocks, targets, listCodexHomes, signal),
     listSessions: async (scopePaths, scanSignal) => {
+      scanSignal?.throwIfAborted()
+      const homes = estimate ? (await listCodexHomes()).homes : undefined
+      scanSignal?.throwIfAborted()
+      // The notice owns this non-cancellable read until it settles, even when its IPC reply expires.
+      const codexScope = homes
+        ? { homes, paths: await resolveAiVaultScopeRealPaths(scopePaths) }
+        : undefined
+      scanSignal?.throwIfAborted()
       const { sessions } = await listAiVaultSessions(
         { unlimited: true, scopePaths, scopeOnly: true },
-        {
-          signal: scanSignal,
-          codexHomePaths: estimate ? (await listCodexHomes()).homes : undefined
-        }
+        { signal: scanSignal, codexScope }
       )
       return sessions
     },
@@ -338,7 +344,7 @@ function runDeletedWorkspaceChatHistorySweep(
         // A read-only estimate can validate the fork inventory once, without relisting it per name.
         if (
           JSON.stringify(current) !== JSON.stringify(homes) ||
-          (await references.refresh(homes.homes, true)) !== true ||
+          (await references.refresh?.(homes.homes, true)) !== true ||
           listedCatalogRevision(store) !== revision
         ) {
           result.transcripts.freedBytes = 0
