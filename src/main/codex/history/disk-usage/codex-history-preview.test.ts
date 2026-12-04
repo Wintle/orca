@@ -112,14 +112,13 @@ it.skipIf(process.platform === 'win32')(
     request.budget.maxEntries = 4
     expect(await previewCodexHistory(request, 10, 1)).toEqual({
       status: 'large',
-      freeableBytes: 0,
-      partial: true
+      freeableBytes: 0
     })
   }
 )
 
 it.skipIf(process.platform === 'win32')(
-  'marks a verified subtotal incomplete and excludes live fork ancestors',
+  'returns a verified subtotal and excludes live fork ancestors',
   async () => {
     const request = fixture()
     // Both possible winners have the same allocation. Directory order is up to the filesystem.
@@ -129,14 +128,12 @@ it.skipIf(process.platform === 'win32')(
     rollout(request, 4, { base: 3, live: true })
     expect(await previewCodexHistory(request, 10, 1)).toEqual({
       status: 'large',
-      freeableBytes: bytes * 2,
-      partial: true
+      freeableBytes: bytes * 2
     })
     // At most one proven candidate can be tallied. A skipped parent does not use that slot.
     expect(await previewCodexHistory(request, 1, 1)).toEqual({
       status: 'large',
-      freeableBytes: bytes,
-      partial: true
+      freeableBytes: bytes
     })
   }
 )
