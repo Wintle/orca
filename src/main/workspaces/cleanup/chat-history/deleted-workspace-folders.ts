@@ -1,4 +1,5 @@
-import { lstat, readdir, readlink, realpath, stat } from 'node:fs/promises'
+import * as fs from 'node:fs/promises'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { RuntimeStore } from '../../../runtime/construction/runtime-store-contract'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
@@ -10,12 +11,34 @@ import { readAllWorktreeMetaForHost } from '../../../persistence/host-qualified-
 import { listWorkspaceCleanupOwnedRepos } from '../workspace-cleanup-host-evidence'
 import { FolderSiblingNames } from './gone-folder-sibling-names'
 
+const budget = new AsyncLocalStorage<() => void>()
+
+export function withWorkspaceFolderReadBudget<T>(
+  checkpoint: () => void,
+  run: () => Promise<T>
+): Promise<T> {
+  return budget.run(checkpoint, run)
+}
+
+function scopedRead<Value>(read: (path: string) => Promise<Value>) {
+  return (path: string): Promise<Value> => {
+    budget.getStore()?.()
+    return read(path)
+  }
+}
+
+const lstat = scopedRead((path) => fs.lstat(path))
+const readlink = scopedRead((path) => fs.readlink(path))
+const realpath = scopedRead((path) => fs.realpath(path))
+const readdir = scopedRead((path) => fs.readdir(path))
+const stat = scopedRead((path) => fs.stat(path, { bigint: true }))
+
 // Folders are compared by filesystem identity, so symlinks, case and Unicode spellings are the OS's call.
 type Identity = string
 
 /** Like identityOf, but an error other than absence is `undefined`: protection can't be derived from it. */
 async function provenIdentityOf(path: string): Promise<Identity | null | undefined> {
-  return stat(path, { bigint: true }).then(
+  return stat(path).then(
     (stats) => (stats.isDirectory() && stats.ino !== 0n ? `${stats.dev}:${stats.ino}` : null),
     (error: unknown) => (isPathAbsentError(error) ? null : undefined)
   )
@@ -23,7 +46,7 @@ async function provenIdentityOf(path: string): Promise<Identity | null | undefin
 
 async function identityOf(path: string): Promise<Identity | null> {
   // Bigint: NTFS file ids exceed 2^53 and would round together; inode 0 means no identity.
-  return stat(path, { bigint: true }).then(
+  return stat(path).then(
     (stats) => (stats.isDirectory() && stats.ino !== 0n ? `${stats.dev}:${stats.ino}` : null),
     () => null
   )
@@ -41,20 +64,15 @@ async function presence(path: string): Promise<'present' | 'missing' | 'unknown'
 export type GoneFolder = { ancestor: string; ancestorId: Identity; name: string }
 
 /** Null when the path exists or its state can't be proven; byte-exact, never re-spelled. */
-export async function goneFolderOf(
-  path: string,
-  checkpoint?: () => void
-): Promise<GoneFolder | null> {
+export async function goneFolderOf(path: string): Promise<GoneFolder | null> {
   let current = path
   let name: string | null = null
   for (;;) {
-    checkpoint?.()
     const state = await presence(current)
     if (state === 'unknown') {
       return null
     }
     if (state === 'present') {
-      checkpoint?.()
       const ancestorId = name === null ? null : await identityOf(current)
       return name !== null && ancestorId ? { ancestor: current, ancestorId, name } : null
     }
@@ -133,21 +151,17 @@ const MAX_LINK_HOPS = 8
  * Follows symlinks anywhere along a listed path, dangling ones included, keeping the rest of the
  * path: a listed `/link/nested` whose `/link` points into a gone workspace still protects it.
  */
-async function linkTargets(
-  path: string,
-  checkpoint?: () => void
-): Promise<{ targets: string[]; complete: boolean }> {
+async function linkTargets(path: string): Promise<{ targets: string[]; complete: boolean }> {
   const targets = [path]
   let current = path
   for (let hop = 0; ; hop += 1) {
     let existing = current
     const rest: string[] = []
-    for (;;) {
-      checkpoint?.()
-      const state = await presence(existing)
-      if (state === 'present') {
-        break
-      }
+    for (
+      let state = await presence(existing);
+      state !== 'present';
+      state = await presence(existing)
+    ) {
       const parent = dirname(existing)
       if (state === 'unknown' || parent === existing) {
         return { targets, complete: state !== 'unknown' }
@@ -155,12 +169,10 @@ async function linkTargets(
       rest.unshift(basename(existing))
       existing = parent
     }
-    checkpoint?.()
     const stats = await lstat(existing).catch(() => null)
     if (!stats?.isSymbolicLink()) {
       return { targets, complete: stats !== null }
     }
-    checkpoint?.()
     const link = hop < MAX_LINK_HOPS ? await readlink(existing).catch(() => null) : null
     // An unreadable link, or one past the hop limit, points somewhere unknown.
     if (link === null) {
@@ -168,7 +180,6 @@ async function linkTargets(
     }
     // A relative link resolves from its real folder. Joined unnormalized: `..` after a symlink
     // in the target is the OS's to resolve, not a string operation's.
-    checkpoint?.()
     const linkFolder = await realpath(dirname(existing)).catch(() => dirname(existing))
     current = [isAbsolute(link) ? link : `${linkFolder}${sep}${link}`, ...rest].join(sep)
     targets.push(current)
@@ -179,10 +190,7 @@ export async function readListedFolders(store: RuntimeStore): Promise<ListedFold
   return resolveListedFolders(listedPaths(store))
 }
 
-export async function resolveListedFolders(
-  paths: readonly string[],
-  checkpoint?: () => void
-): Promise<ListedFolders> {
+export async function resolveListedFolders(paths: readonly string[]): Promise<ListedFolders> {
   const listed: ListedFolders = {
     present: new Set(),
     claims: new Set(),
@@ -197,7 +205,7 @@ export async function resolveListedFolders(
       return
     }
     checkedAncestors.add(folder)
-    const link = await readAncestorLink(folder, checkpoint)
+    const link = await readAncestorLink(folder)
     if (link !== null) {
       listed.ancestorLinks.set(folder, link)
     }
@@ -206,7 +214,6 @@ export async function resolveListedFolders(
   const cachedIdentity = async (path: string): Promise<Identity | null> => {
     let id = identities.get(path)
     if (!id) {
-      checkpoint?.()
       id = provenIdentityOf(path)
       identities.set(path, id)
     }
@@ -219,7 +226,7 @@ export async function resolveListedFolders(
     return proven
   }
   for (const listedPath of new Set(paths)) {
-    const { targets, complete } = await linkTargets(listedPath, checkpoint)
+    const { targets, complete } = await linkTargets(listedPath)
     listed.complete &&= complete
     if (targets.length > 1) {
       listed.links.set(listedPath, targets.join('\0'))
@@ -247,19 +254,13 @@ export async function resolveListedFolders(
 }
 
 /** Whether the folder or any ancestor is something Orca still lists, such as a flat workspace named like a repo. */
-async function isInsideListedFolder(
-  directory: string,
-  listed: ListedFolders,
-  checkpoint?: () => void
-): Promise<boolean> {
+async function isInsideListedFolder(directory: string, listed: ListedFolders): Promise<boolean> {
   // Walk the physical ancestors: a symlinked folder can sit inside a listed checkout elsewhere.
-  checkpoint?.()
   let current = await realpath(directory).catch(() => null)
   if (current === null) {
     return true
   }
   for (;;) {
-    checkpoint?.()
     const id = await identityOf(current)
     if (id && listed.present.has(id)) {
       return true
@@ -306,28 +307,24 @@ export async function readWorkspaceParents(
 
 export async function resolveWorkspaceParents(
   paths: readonly string[],
-  listed: ListedFolders,
-  checkpoint?: () => void
+  listed: ListedFolders
 ): Promise<{ scopePaths: string[]; ids: Set<Identity> }> {
   const scopePaths: string[] = []
   const ids = new Set<Identity>()
   for (const directory of paths) {
-    checkpoint?.()
     const id = await identityOf(directory)
     if (!id || ids.has(id)) {
       continue
     }
-    checkpoint?.()
     if (
       (await presence(join(directory, '.git'))) !== 'missing' ||
-      (await isInsideListedFolder(directory, listed, checkpoint))
+      (await isInsideListedFolder(directory, listed))
     ) {
       continue
     }
     ids.add(id)
     // Scope both spellings: agents record the physical cwd, settings hold the configured one.
     scopePaths.push(directory)
-    checkpoint?.()
     const real = await realpath(directory).catch(() => null)
     if (real && real !== directory) {
       scopePaths.push(real)
@@ -360,14 +357,11 @@ export function createFolderSiblingNames(): FolderSiblingNames {
 /** Whether the gone folder is gone under every spelling; also re-read right before deletion. */
 export async function isStillGone(
   folder: GoneFolder,
-  names?: Pick<FolderSiblingNames, 'holds'>,
-  checkpoint?: () => void
+  names?: Pick<FolderSiblingNames, 'holds'>
 ): Promise<boolean> {
-  checkpoint?.()
   if ((await identityOf(folder.ancestor)) !== folder.ancestorId) {
     return false
   }
-  checkpoint?.()
   return (
     (await presence(join(folder.ancestor, folder.name))) === 'missing' &&
     !(await hasLookalikeSibling(folder, names))
@@ -375,17 +369,14 @@ export async function isStillGone(
 }
 
 /** Whether every listed symlink still leads where it did when `listed` was read. */
-export async function listedLinksUnchanged(
-  listed: ListedFolders,
-  checkpoint?: () => void
-): Promise<boolean> {
+export async function listedLinksUnchanged(listed: ListedFolders): Promise<boolean> {
   for (const [folder, recorded] of listed.ancestorLinks) {
-    if ((await readAncestorLink(folder, checkpoint)) !== recorded) {
+    if ((await readAncestorLink(folder)) !== recorded) {
       return false
     }
   }
   for (const [listedPath, recorded] of listed.links) {
-    const { targets, complete } = await linkTargets(listedPath, checkpoint)
+    const { targets, complete } = await linkTargets(listedPath)
     if (!complete || targets.join('\0') !== recorded) {
       return false
     }
@@ -394,9 +385,7 @@ export async function listedLinksUnchanged(
 }
 
 /** What a symlinked folder points at; null for a folder that isn't a link or can't be read. */
-async function readAncestorLink(folder: string, checkpoint?: () => void): Promise<string | null> {
-  checkpoint?.()
+async function readAncestorLink(folder: string): Promise<string | null> {
   const stats = await lstat(folder).catch(() => null)
-  checkpoint?.()
   return stats?.isSymbolicLink() ? await readlink(folder).catch(() => null) : null
 }

@@ -1,4 +1,13 @@
-import { mkdtempSync, mkdirSync, rmSync, statSync, writeFileSync, utimesSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+  utimesSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -151,5 +160,28 @@ it.skipIf(process.platform === 'win32')(
     released.resolve()
     await running
     expect(held.started).toEqual([first])
+  }
+)
+
+it.skipIf(process.platform === 'win32')(
+  'discards the subtotal if a claimed symlink moves after catalog preparation',
+  async () => {
+    const request = fixture()
+    rollout(request, 1)
+    const parent = request.parents[0]
+    const live = join(parent, 'live')
+    const link = join(dirname(parent), 'listed')
+    mkdirSync(live)
+    symlinkSync(live, link)
+    request.listed.push(link)
+    const started = Promise.withResolvers<void>()
+    const released = Promise.withResolvers<void>()
+    held.block = { path: join(parent, '.git'), ready: started.resolve, release: released.promise }
+    const running = previewCodexHistory(request, 10, 1)
+    await started.promise
+    unlinkSync(link)
+    symlinkSync(join(parent, 'gone-1'), link)
+    released.resolve()
+    expect(await running).toEqual({ status: 'large', freeableBytes: 0 })
   }
 )

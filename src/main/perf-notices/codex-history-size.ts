@@ -45,7 +45,7 @@ async function measure(
   const importHome = resolveHostCodexSessionSourceHome(store.getSettings())
   const cancelled = new Int32Array(new SharedArrayBuffer(4))
   const request: CodexHistoryPreviewRequest = {
-    listed: listedPaths(store),
+    listed: [...new Set(listedPaths(store))],
     parents: workspaceParentPaths(store),
     accountRoots: [
       join(getOrcaUserDataPath(), 'codex-accounts'),

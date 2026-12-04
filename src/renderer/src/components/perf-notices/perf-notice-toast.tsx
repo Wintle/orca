@@ -134,7 +134,6 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
   const id = notice.id
   recordPerfNoticeShown(id, now)
   const copy = copyFor(notice)
-  let settled = false
   toast(copy.title, {
     id: perfNoticeToastId(id),
     description: copy.description,
@@ -142,34 +141,15 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
     icon: <Lightbulb className="size-4 text-muted-foreground" />,
     duration: Infinity,
     classNames: TRAILING_ACTIONS_CLASS_NAMES,
-    action: copy.action && {
-      ...copy.action,
-      onClick: () => {
-        if (settled) {
-          return
-        }
-        settled = true
-        copy.action?.onClick()
-      }
-    },
+    action: copy.action,
     cancel: {
       label: translate('perfNotices.dontShowAgain', "Don't show again"),
       onClick: () => {
-        if (settled) {
-          return
-        }
-        settled = true
         const { settings, updateSettings } = useAppStore.getState()
         void updateSettings({ perfNoticesOff: withPerfNoticeOff(settings, id, true) })
       }
     },
     // Why: the close button is "not now": the notice stays quiet for its snooze window.
-    onDismiss: () => {
-      if (settled) {
-        return
-      }
-      settled = true
-      snoozePerfNotice(id, Date.now())
-    }
+    onDismiss: () => snoozePerfNotice(id, Date.now())
   })
 }

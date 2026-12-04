@@ -36,7 +36,8 @@ import {
   isStillGone,
   listedLinksUnchanged,
   resolveListedFolders,
-  resolveWorkspaceParents
+  resolveWorkspaceParents,
+  withWorkspaceFolderReadBudget
 } from '../../../workspaces/cleanup/chat-history/deleted-workspace-folders'
 import { settleCodexSessionMeta } from '../cleanup/codex-rollout-history-base-header'
 import { createCodexRolloutForkLinks } from '../cleanup/codex-rollout-fork-links'
@@ -59,7 +60,7 @@ const version = (stat: BigIntStats): string =>
   [stat.dev, stat.ino, stat.size, stat.nlink, stat.mtimeNs, stat.ctimeNs].join(':')
 
 function copyGroup(name: string): string {
-  return name.replace(/\.zst$|\.orca-legacy-copy\.(?:\d+|probe)$/, '')
+  return foldName(name.replace(/\.zst$|\.orca-legacy-copy\.(?:\d+|probe)$/i, ''))
 }
 
 /** A single bounded read-only inventory. The existing sweep rechecks independently before unlink. */
@@ -335,40 +336,47 @@ export async function previewCodexHistory(
         file.stat.ino !== 0n &&
         extractCodexLockIds(file.stem).every((lock) => !locks.has(`${lock}.lock`)) &&
         !compressed &&
-        names.get(basename(file.stem)) === 1
+        names.get(foldName(basename(file.stem))) === 1
       ) {
         candidates.push({ file, cwd })
       }
     }
 
-    const listed = await resolveListedFolders(request.listed, checkpoint)
+    const listed = await withWorkspaceFolderReadBudget(checkpoint, () =>
+      resolveListedFolders(request.listed)
+    )
     if (!listed.complete) {
       throw CHANGED
     }
-    const parents = await resolveWorkspaceParents(request.parents, listed, checkpoint)
+    const parents = await withWorkspaceFolderReadBudget(checkpoint, () =>
+      resolveWorkspaceParents(request.parents, listed)
+    )
     const inScope = createAiVaultScopeCwdMatcher(parents.scopePaths)
     const gone = new Map<string, string | null>()
-    const importRoots = request.importHome ? [request.importHome] : []
-    const ownedHomes = [...homes]
     const protectedFolders = new Map<string, boolean>()
-    const group = async (cwd: string): Promise<string | null> => {
-      if (!gone.has(cwd)) {
-        const folder = await goneFolderOf(cwd, checkpoint)
-        const key = folder && goneFolderKey(folder)
-        gone.set(
-          cwd,
-          folder &&
-            key &&
-            inScope(cwd) &&
-            parents.ids.has(folder.ancestorId) &&
-            !listed.claims.has(key) &&
-            (await isStillGone(folder, siblingNames, checkpoint))
-            ? key
-            : null
-        )
-      }
-      return gone.get(cwd) ?? null
+    const homesToSweep = {
+      homes: [...homes],
+      protectedRoots: request.importHome ? [request.importHome] : []
     }
+    const group = (cwd: string): Promise<string | null> =>
+      withWorkspaceFolderReadBudget(checkpoint, async () => {
+        if (!gone.has(cwd)) {
+          const folder = await goneFolderOf(cwd)
+          const key = folder && goneFolderKey(folder)
+          gone.set(
+            cwd,
+            folder &&
+              key &&
+              inScope(cwd) &&
+              parents.ids.has(folder.ancestorId) &&
+              !listed.claims.has(key) &&
+              (await isStillGone(folder, siblingNames))
+              ? key
+              : null
+          )
+        }
+        return gone.get(cwd) ?? null
+      })
 
     // Reserve part of the same deadline for validating the snapshot after a partial tally.
     stopAt = deadline - Math.min(500, request.budget.timeMs / 5)
@@ -397,19 +405,16 @@ export async function previewCodexHistory(
         }
         const folder = dirname(file.path)
         if (!protectedFolders.has(folder)) {
-          const roots = await resolveProtectedRoots(
-            { homes: ownedHomes, protectedRoots: importRoots },
-            file.stem!,
-            checkpoint
-          )
+          const roots = await resolveProtectedRoots(homesToSweep, file.stem!, checkpoint)
           const outside = await isOutsideProtectedRoots(file.path, roots, checkpoint)
-          if (outside) {
+          const removable = outside && !(probe(() => lstatSync(folder)).mode & 0o1000)
+          if (removable) {
             probe(() => accessSync(folder, constants.W_OK | constants.X_OK))
           }
-          protectedFolders.set(folder, outside)
+          protectedFolders.set(folder, !removable)
         }
         const latest = optional(() => lstatSync(file.path, { bigint: true }))
-        if (protectedFolders.get(folder) && latest && version(latest) === version(file.stat)) {
+        if (!protectedFolders.get(folder) && latest && version(latest) === version(file.stat)) {
           freeableBytes += Number(latest.blocks * 512n)
         }
       } catch (error) {
@@ -429,7 +434,7 @@ export async function previewCodexHistory(
         throw CHANGED
       }
     }
-    if (!(await listedLinksUnchanged(listed, checkpoint))) {
+    if (!(await withWorkspaceFolderReadBudget(checkpoint, () => listedLinksUnchanged(listed)))) {
       throw CHANGED
     }
     checkpoint()
