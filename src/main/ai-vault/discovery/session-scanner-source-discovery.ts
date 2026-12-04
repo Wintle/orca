@@ -27,16 +27,6 @@ export async function discoverAiVaultSessionSources(args: {
     configureOpenCodeWslReaders(options.wslOpenCodeReaders)
   }
   const wslHomeDirs = normalizedWslHomeDirs(options.wslHomeDirs)
-  if (options.codexOnly) {
-    return agentDiscoveries(
-      'codex',
-      AI_VAULT_AGENT_SOURCES.codex,
-      options,
-      wslHomeDirs,
-      limitPerAgent,
-      issues
-    )
-  }
 
   const [custom, agents] = await Promise.all([
     Promise.all([

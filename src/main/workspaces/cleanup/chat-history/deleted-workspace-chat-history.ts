@@ -10,7 +10,6 @@ import {
 } from '../../../../shared/execution-host/execution-host'
 import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
 import { listAiVaultSessions } from '../../../ai-vault/listing/cached-session-list'
-import { resolveAiVaultScopeRealPaths } from '../../../ai-vault/scope/session-scope-real-paths'
 import { deleteHostAiVaultSessionsPermanently } from '../../../ai-vault/deletion/host-session-delete'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { readListedFolders, readWorkspaceParents } from './deleted-workspace-folders'
@@ -26,7 +25,6 @@ import {
 } from './deleted-workspace-native-chats'
 import { isChatStillIdleInGoneFolder } from './transcript-last-cwd'
 import { checkCodexRolloutStillIdleInGoneFolder } from './codex-rollout-last-cwd'
-import { listedCatalogRevision } from './listed-catalog-revision'
 import { parseWslUncPath } from '../../../../shared/file-access/wsl-paths'
 import {
   createCodexRolloutDeleteKeptCounts,
@@ -170,8 +168,7 @@ export async function sweepDeletedWorkspaceChatHistory(
             const verdict = await checkCodexRolloutStillIdleInGoneFolder(
               target.filePath,
               key,
-              Date.now(),
-              deps.signal
+              Date.now()
             )
             if (verdict !== 'eligible') {
               if (verdict === 'idleGrace') {
@@ -240,68 +237,27 @@ export function deleteChatHistoryOfDeletedWorkspaces(
   signal: AbortSignal,
   onlyOrcaChats?: ReadonlySet<string>
 ): Promise<ChatHistorySweepParts> {
-  return runDeletedWorkspaceChatHistorySweep(store, signal, false, onlyOrcaChats)
-}
-
-/** Estimate the Codex portion of the existing sweep without removing any history. */
-export async function estimateDeletedWorkspaceCodexHistory(
-  store: RuntimeStore,
-  signal: AbortSignal
-): Promise<number> {
-  const { transcripts } = await runDeletedWorkspaceChatHistorySweep(store, signal, true)
-  return transcripts.freedBytes
-}
-
-function runDeletedWorkspaceChatHistorySweep(
-  store: RuntimeStore,
-  signal: AbortSignal,
-  estimate: boolean,
-  onlyOrcaChats?: ReadonlySet<string>
-): Promise<ChatHistorySweepParts> {
   const references = createCodexRolloutHistoryReferencesClient(signal)
-  const closeEstimate = (): void => {
-    void references.close().catch(() => undefined)
-  }
-  if (estimate) {
-    signal.addEventListener('abort', closeEstimate, { once: true })
-  }
   const writerLocks = createCodexWriterLockSession()
   const codexKept = createCodexRolloutDeleteKeptCounts()
-  const readHomes = () =>
-    listHostCodexRolloutHomes(store.getSettings(), { includeConfiguredHomes: !estimate })
-  let frozenHomes: ReturnType<typeof readHomes> | undefined
-  let forkScan: ReturnType<typeof references.scan> | undefined
-  const listCodexHomes = estimate ? () => (frozenHomes ??= readHomes()) : readHomes
-  const sweepReferences = estimate
-    ? { ...references, scan: (homes: readonly string[]) => (forkScan ??= references.scan(homes)) }
-    : references
-  const revision = estimate ? listedCatalogRevision(store) : null
-  const swept = sweepDeletedWorkspaceChatHistory({
+  const listCodexHomes = () => listHostCodexRolloutHomes(store.getSettings())
+  return sweepDeletedWorkspaceChatHistory({
     store,
     now: Date.now(),
     signal,
     codexKept,
-    prepareTargets: estimate
-      ? undefined
-      : (targets) => prepareCodexRolloutWriterLocks(writerLocks, targets, listCodexHomes, signal),
-    listSessions: async (scopePaths, scanSignal) => {
-      scanSignal?.throwIfAborted()
-      const homes = estimate ? (await listCodexHomes()).homes : undefined
-      scanSignal?.throwIfAborted()
-      // The notice owns this non-cancellable read until it settles, even when its IPC reply expires.
-      const codexScope = homes
-        ? { homes, paths: await resolveAiVaultScopeRealPaths(scopePaths) }
-        : undefined
-      scanSignal?.throwIfAborted()
-      const { sessions } = await listAiVaultSessions(
-        { unlimited: true, scopePaths, scopeOnly: true },
-        { signal: scanSignal, codexScope }
-      )
-      return sessions
-    },
+    prepareTargets: (targets) =>
+      prepareCodexRolloutWriterLocks(writerLocks, targets, listCodexHomes, signal),
+    listSessions: async (scopePaths, scanSignal) =>
+      (
+        await listAiVaultSessions(
+          { unlimited: true, scopePaths, scopeOnly: true },
+          { signal: scanSignal }
+        )
+      ).sessions,
     deleteSessions: async (targets, shouldDelete, stillGone) => {
       const isCodex = (target: ChatHistoryTarget): boolean => target.agent === 'codex'
-      const others = estimate ? [] : targets.filter((target) => !isCodex(target))
+      const others = targets.filter((target) => !isCodex(target))
       const codex = targets.filter(isCodex)
       const empty: ChatHistorySweepResult = { deleted: 0, failed: 0, freedBytes: 0 }
       const swept =
@@ -312,9 +268,9 @@ function runDeletedWorkspaceChatHistorySweep(
               codex,
               shouldDelete,
               listCodexHomes,
-              sweepReferences,
+              references,
               stillGone,
-              { referenceScope: 'backfill', writerLocks, kept: codexKept, signal, estimate }
+              { referenceScope: 'backfill', writerLocks, kept: codexKept, signal }
             )
           : empty
       return {
@@ -328,38 +284,10 @@ function runDeletedWorkspaceChatHistorySweep(
       : listHostNativeChats,
     forgetNativeChats: forgetHostNativeChats,
     isEnabled: () =>
-      !onlyOrcaChats &&
-      (store.getSettings().deleteAgentTranscriptsWithWorkspace === true) !== estimate,
-    isOrcaChatsEnabled: () =>
-      !estimate && store.getSettings().deleteOrcaChatsWithWorkspace === true,
-    onSummary: estimate ? () => undefined : undefined
-  })
-  const checked = estimate
-    ? swept.then(async (result) => {
-        if (result.transcripts.freedBytes === 0) {
-          return result
-        }
-        const homes = await listCodexHomes()
-        const current = await readHomes()
-        // A read-only estimate can validate the fork inventory once, without relisting it per name.
-        if (
-          JSON.stringify(current) !== JSON.stringify(homes) ||
-          (await references.refresh?.(homes.homes, true)) !== true ||
-          listedCatalogRevision(store) !== revision
-        ) {
-          result.transcripts.freedBytes = 0
-        }
-        return result
-      })
-    : swept
-  return checked.finally(async () => {
-    try {
-      if (!estimate || !signal.aborted) {
-        await references.save()
-      }
-    } finally {
-      signal.removeEventListener('abort', closeEstimate)
-      await references.close()
-    }
+      !onlyOrcaChats && store.getSettings().deleteAgentTranscriptsWithWorkspace === true,
+    isOrcaChatsEnabled: () => store.getSettings().deleteOrcaChatsWithWorkspace === true
+  }).finally(async () => {
+    await references.save()
+    await references.close()
   })
 }

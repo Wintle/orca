@@ -40,11 +40,8 @@ function codexRecordCwd(line: Buffer): string | null {
 }
 
 /** `.jsonl.zst` can't be read from its end, so it is unpacked whole and read back from there. */
-async function readLastArchivedRolloutCwd(
-  filePath: string,
-  signal?: AbortSignal
-): Promise<string | null> {
-  const raw = createReadStream(filePath, { signal })
+async function readLastArchivedRolloutCwd(filePath: string): Promise<string | null> {
+  const raw = createReadStream(filePath)
   const unpacked = zstdTranscriptStream(raw)
   try {
     const text = await readZstdTranscriptSlice(unpacked, MAX_UNPACKED_BYTES + 1)
@@ -66,24 +63,18 @@ async function readLastArchivedRolloutCwd(
   }
 }
 
-function readLastRolloutCwd(filePath: string, signal?: AbortSignal): Promise<string | null> {
+function readLastRolloutCwd(filePath: string): Promise<string | null> {
   return isZstdTranscriptPath(filePath)
-    ? readLastArchivedRolloutCwd(filePath, signal)
-    : readLastRecordedCwd(filePath, (line) => {
-        signal?.throwIfAborted()
-        return codexRecordCwd(line)
-      })
+    ? readLastArchivedRolloutCwd(filePath)
+    : readLastRecordedCwd(filePath, codexRecordCwd)
 }
 
 export function checkCodexRolloutStillIdleInGoneFolder(
   filePath: string,
   folderKey: string,
-  now: number,
-  signal?: AbortSignal
+  now: number
 ): Promise<IdleInGoneFolderVerdict> {
-  return checkStillIdleInGoneFolder(filePath, folderKey, now, (path) =>
-    readLastRolloutCwd(path, signal)
-  )
+  return checkStillIdleInGoneFolder(filePath, folderKey, now, readLastRolloutCwd)
 }
 
 /** Re-read right before deletion: idle, and its last turn ran in the gone folder, not where it was resumed. */

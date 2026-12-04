@@ -97,8 +97,8 @@ function copyFor(notice: PerfNotice): Copy {
           notice.freeableBytes > 0
             ? translate(
                 'perfNotices.codexHistory.description',
-                'Orca found {{size}} of Codex history eligible for cleanup.',
-                { size: formatBytes(notice.freeableBytes) }
+                'Orca found at least {{size}} of Codex history eligible for cleanup.',
+                { size: formatBytes(notice.freeableBytes, true) }
               )
             : translate(
                 'perfNotices.codexHistory.descriptionWithoutSize',

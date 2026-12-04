@@ -1,82 +1,47 @@
-import { it, expect, vi } from 'vitest'
-import { join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { EventEmitter } from 'node:events'
+import { expect, it, vi } from 'vitest'
+import { readCodexHistoryForNotice, releaseCodexHistoryNoticeReading } from './codex-history-size'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
-import { readCodexHistoryForNotice } from './codex-history-size'
 
-const fixture = vi.hoisted(() => ({
-  scopePath: '',
-  realpath: vi.fn<() => Promise<string>>()
-}))
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-  const fs = await importOriginal<typeof import('node:fs/promises')>()
-  return {
-    ...fs,
-    realpath: (...args: Parameters<typeof fs.realpath>) =>
-      args[0] === fixture.scopePath ? fixture.realpath() : fs.realpath(...args)
-  }
-})
-
-vi.mock('../codex/history/disk-usage/codex-history-disk-usage', () => ({
-  getCodexHistoryDiskUsage: async () => ({ bytes: 12 * 1024 ** 3, rollouts: 100, complete: true }),
-  releaseCodexHistoryDiskUsage: () => undefined
-}))
-
-vi.mock('../codex/history/cleanup/codex-host-rollout-homes', () => ({
-  listHostCodexRolloutHomes: async () => ({ homes: [], protectedRoots: [] })
-}))
-
-vi.mock('../workspaces/cleanup/chat-history/deleted-workspace-folders', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../workspaces/cleanup/chat-history/deleted-workspace-folders')
-  >()),
-  readListedFolders: async () => ({ complete: true }),
-  readWorkspaceParents: async () => ({ ids: new Set(['parent']), scopePaths: [fixture.scopePath] })
-}))
-
-vi.mock('../ai-vault/scan-service/session-scanner-background', () => ({
-  scanAiVaultSessionsInBackground: async () => ({ sessions: [], issues: [] })
-}))
+const spawn = vi.hoisted(() => vi.fn())
+vi.mock('../worker-threads/worker-thread-spawn', () => ({ spawnWorkerThread: spawn }))
 
 it.skipIf(process.platform === 'win32')(
-  'retires one slow scope read before admitting another notice',
+  'holds one preview owner across lost replies and stalled worker retirement',
   async () => {
     vi.useFakeTimers()
-    fixture.scopePath = join(tmpdir(), 'orca-codex-notice-slow-scope')
-    const started = Promise.withResolvers<void>()
-    const pending = Promise.withResolvers<string>()
-    fixture.realpath.mockResolvedValue(fixture.scopePath).mockImplementationOnce(() => {
-      started.resolve()
-      return pending.promise
-    })
+    const oldWorker = Object.assign(new EventEmitter(), { terminate: vi.fn(async () => 1) })
+    const newWorker = Object.assign(new EventEmitter(), { terminate: vi.fn(async () => 1) })
+    spawn.mockReturnValueOnce(oldWorker).mockReturnValueOnce(newWorker)
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: storage is the fixture boundary
     const store = {
-      getSettings: () => ({ deleteAgentTranscriptsWithWorkspace: false })
+      getSettings: () => ({ deleteAgentTranscriptsWithWorkspace: false }),
+      getRepos: () => [],
+      getAllWorktreeMeta: () => ({})
     } as unknown as RuntimeStore
-
-    const first = readCodexHistoryForNotice(store, 1)
     try {
-      await started.promise
-      // With no window release or worker reply, only the notice deadline ends the caller's wait.
-      await vi.advanceTimersByTimeAsync(3 * 60_000)
+      const first = readCodexHistoryForNotice(store, 1)
+      const second = readCodexHistoryForNotice(store, 2)
+      releaseCodexHistoryNoticeReading(1)
+      expect(oldWorker.terminate).not.toHaveBeenCalled()
+      // No worker message, release from the surviving window, or exit arrives.
+      await vi.advanceTimersByTimeAsync(10_000)
       expect(await first).toBeNull()
-
-      for (let windowId = 2; windowId <= 11; windowId++) {
+      expect(await second).toBeNull()
+      expect(oldWorker.terminate).toHaveBeenCalledOnce()
+      for (let windowId = 3; windowId < 13; windowId++) {
         expect(await readCodexHistoryForNotice(store, windowId)).toBeNull()
       }
-      expect(fixture.realpath).toHaveBeenCalledTimes(1)
-
-      pending.resolve(fixture.scopePath)
+      expect(spawn).toHaveBeenCalledOnce()
+      oldWorker.emit('exit', 1)
       await vi.advanceTimersByTimeAsync(0)
-      expect(await readCodexHistoryForNotice(store, 12)).toEqual({
-        status: 'large',
-        freeableBytes: 0
-      })
-      expect(fixture.realpath).toHaveBeenCalledTimes(2)
+      const recovered = readCodexHistoryForNotice(store, 13)
+      newWorker.emit('message', { status: 'small' })
+      newWorker.emit('exit', 0)
+      expect(await recovered).toEqual({ status: 'small' })
     } finally {
-      pending.resolve(fixture.scopePath)
-      await vi.advanceTimersByTimeAsync(0)
+      oldWorker.emit('exit', 1)
+      newWorker.emit('exit', 1)
       vi.useRealTimers()
     }
   }

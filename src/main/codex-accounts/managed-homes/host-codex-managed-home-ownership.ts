@@ -184,17 +184,19 @@ function* evaluate({
 }
 
 export function resolveHostCodexManagedHomeVerdict(
-  options: HostCodexManagedHomeOwnershipOptions
+  options: HostCodexManagedHomeOwnershipOptions,
+  preview?: { checkpoint: () => void; readMarker: (path: string) => string }
 ): HostCodexManagedHomeVerdict {
   const probe = evaluate(options)
   let step = probe.next()
   while (!step.done) {
     const { kind, path } = step.value
+    preview?.checkpoint()
     try {
       const value = {
         realpath: () => realpathSync(path),
         lstat: () => (lstatSync(path).isFile() ? 'file' : undefined),
-        contents: () => readFileSync(path, 'utf8')
+        contents: () => (preview ? preview.readMarker(path) : readFileSync(path, 'utf8'))
       }[kind]()
       step = probe.next(value)
     } catch (error) {
@@ -204,9 +206,9 @@ export function resolveHostCodexManagedHomeVerdict(
   return step.value
 }
 
-export async function resolveHostCodexManagedHomeVerdictAsync(
+export async function readOwnedHostCodexManagedHome(
   options: HostCodexManagedHomeOwnershipOptions
-): Promise<HostCodexManagedHomeVerdict> {
+): Promise<string | null> {
   const probe = evaluate(options)
   let step = probe.next()
   while (!step.done) {
@@ -222,14 +224,7 @@ export async function resolveHostCodexManagedHomeVerdictAsync(
       step = probe.throw(error)
     }
   }
-  return step.value
-}
-
-export async function readOwnedHostCodexManagedHome(
-  options: HostCodexManagedHomeOwnershipOptions
-): Promise<string | null> {
-  const verdict = await resolveHostCodexManagedHomeVerdictAsync(options)
-  return verdict.kind === 'owned' ? verdict.homePath : null
+  return step.value.kind === 'owned' ? step.value.homePath : null
 }
 
 /** Distinct errors prevent transient read failures from triggering home recreation during reauth. */
