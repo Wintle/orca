@@ -534,6 +534,7 @@ it.skipIf(process.platform === 'win32')(
             (filePath) =>
               // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test fixture
               ({
+                executionHostId: 'local',
                 agent: 'codex',
                 filePath,
                 cwd: filePath === liveFile ? live : gone,

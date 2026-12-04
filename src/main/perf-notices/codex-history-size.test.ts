@@ -27,7 +27,10 @@ vi.mock('../codex/history/cleanup/codex-host-rollout-homes', () => ({
   listHostCodexRolloutHomes: async () => ({ homes: [], protectedRoots: [] })
 }))
 
-vi.mock('../workspaces/cleanup/chat-history/deleted-workspace-folders', () => ({
+vi.mock('../workspaces/cleanup/chat-history/deleted-workspace-folders', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../workspaces/cleanup/chat-history/deleted-workspace-folders')
+  >()),
   readListedFolders: async () => ({ complete: true }),
   readWorkspaceParents: async () => ({ ids: new Set(['parent']), scopePaths: [fixture.scopePath] })
 }))
