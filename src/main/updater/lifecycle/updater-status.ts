@@ -8,6 +8,10 @@ import { UpdaterState as BaseUpdaterState } from './updater-state'
 import { isMacInstallerReady } from '../mac-install/updater-mac-install'
 
 export abstract class UpdaterStatus extends BaseUpdaterState {
+  protected isStandaloneBuild(version = app.getVersion()): boolean {
+    return /[.-]local\.\d+\.[a-f0-9]+\.standalone$/i.test(version)
+  }
+
   protected isTeamUpdatesDisabled(): boolean {
     return isTeamUpdatesDisabled(this.getTeamUpdatePolicy?.(), app.getVersion())
   }
@@ -15,7 +19,7 @@ export abstract class UpdaterStatus extends BaseUpdaterState {
   protected getEffectiveAutomaticUpdateMode(): AutomaticUpdateMode {
     const team = this.getTeamUpdatePolicy?.()
     const currentVersion = app.getVersion()
-    if (isTeamUpdatesDisabled(team, currentVersion)) {
+    if (this.isStandaloneBuild(currentVersion) || isTeamUpdatesDisabled(team, currentVersion)) {
       return 'off'
     }
     const localMode =
