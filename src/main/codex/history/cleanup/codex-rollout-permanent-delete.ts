@@ -141,9 +141,10 @@ async function deleteRollout(
       ctx.kept.changedMidCheck += 1
       return 'done'
     }
-    const unlinkGuard = references?.refresh
-      ? createBackfillUnlinkGuard(references, homes, rolloutId, threadId, ctx.stillAllowed)
-      : undefined
+    const unlinkGuard =
+      references?.refresh && !ctx.estimatedStems
+        ? createBackfillUnlinkGuard(references, homes, rolloutId, threadId, ctx.stillAllowed)
+        : undefined
     if (!unlinkGuard && !(await ctx.stillAllowed())) {
       ctx.kept.stillAllowedFalse += 1
       return 'done'
@@ -175,7 +176,7 @@ async function deleteRollout(
         return 'done'
       }
     } finally {
-      ctx.result.freedBytes += freedBytesOf(removed)
+      ctx.result.freedBytes += freedBytesOf(removed, ctx.estimatedStems !== null)
     }
     if (typeof outcome === 'object') {
       return outcome
@@ -205,10 +206,13 @@ async function deleteRollout(
       protectedRoots
     ).catch(() => undefined)
   } catch (error) {
+    ctx.signal?.throwIfAborted()
     if (error instanceof Error && error.name === 'AbortError') {
       throw error
     }
-    console.warn('[workspace-cleanup] Failed to delete Codex rollout:', target.filePath, error)
+    if (!ctx.estimatedStems) {
+      console.warn('[workspace-cleanup] Failed to delete Codex rollout:', target.filePath, error)
+    }
     ctx.result.failed += 1
   } finally {
     release?.()

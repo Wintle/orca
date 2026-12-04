@@ -154,6 +154,26 @@ function todayRolloutPath(home: string, id: number): string {
 }
 
 describe('codex-rollout-history-references edge cases', () => {
+  it('rejects a lost reply while the worker is still retiring', async () => {
+    const requestSent = Promise.withResolvers<void>()
+    const exit = Promise.withResolvers<number>()
+    const client = createCodexRolloutHistoryReferencesClient(new AbortController().signal, () =>
+      Object.assign(new EventEmitter(), {
+        postMessage: () => requestSent.resolve(),
+        terminate: () => exit.promise
+      })
+    )
+    const read = client.scan([]).catch((error: unknown) => error)
+    await requestSent.promise
+    const closing = client.close()
+    try {
+      expect(await read).toMatchObject({ message: 'Codex rollout references closed' })
+    } finally {
+      exit.resolve(0)
+      await closing
+    }
+  })
+
   it.each([
     'fork',
     'attached child',

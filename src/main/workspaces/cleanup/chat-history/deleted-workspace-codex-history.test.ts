@@ -514,6 +514,7 @@ it.skipIf(process.platform === 'win32')(
     const store = makeStore(root)
     const text = rollout(gone, [gone], { large: false })
     const safe = write(join(home, ...DATED, NAMED(1)), text)
+    const reclaimableBytes = statSync(safe).blocks * 512
     const locked = write(join(home, ...DATED, NAMED(2)), text)
     const vanished = write(join(home, ...DATED, NAMED(3)), text)
     const linked = write(join(home, ...DATED, NAMED(4)), text)
@@ -562,12 +563,12 @@ it.skipIf(process.platform === 'win32')(
       expect(preview.transcripts).toEqual({
         deleted: 0,
         failed: 0,
-        freedBytes: Buffer.byteLength(text)
+        freedBytes: reclaimableBytes
       })
       expect(remaining.filter(exists)).toEqual(remaining)
       expect(exists(vanished)).toBe(false)
       const actual = await sweep(remaining, false)
-      expect(actual.transcripts.freedBytes).toBe(preview.transcripts.freedBytes)
+      expect(actual.transcripts.freedBytes).toBe(Buffer.byteLength(text))
       expect([...remaining, outside].filter(exists)).toEqual([locked, liveFile, outside])
     } finally {
       await unlock()

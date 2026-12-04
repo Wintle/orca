@@ -6,6 +6,7 @@ import { TRAILING_ACTIONS_CLASS_NAMES } from '@/components/ui/sonner'
 import { getEffectiveBrowserMemorySaverHours } from '../../../../shared/browser/guest-lifecycle/browser-memory-saver'
 import { withPerfNoticeOff } from '../../../../shared/perf-notices/perf-notice-settings'
 import { getDeleteAgentHistorySearchEntry } from '../settings/agents/behavior/delete-agent-history-search'
+import { getSettingsTitleTargetId } from '../settings/section-layout/settings-target-highlight'
 import { formatBytes } from '../../../../shared/text/format-bytes'
 import { recordPerfNoticeShown, snoozePerfNotice } from './perf-notice-ledger'
 
@@ -96,7 +97,7 @@ function copyFor(notice: PerfNotice): Copy {
           notice.freeableBytes > 0
             ? translate(
                 'perfNotices.codexHistory.description',
-                'About {{size}} of Codex history from deleted workspaces can be removed.',
+                'Orca found {{size}} of Codex history eligible for cleanup.',
                 { size: formatBytes(notice.freeableBytes) }
               )
             : translate(
@@ -104,13 +105,21 @@ function copyFor(notice: PerfNotice): Copy {
                 'Review automatic cleanup for history from deleted workspaces.'
               ),
         action: {
-          label: translate('perfNotices.codexHistory.review', 'Review setting'),
+          label: (
+            <span className="inline-flex items-center gap-1.5">
+              {translate('perfNotices.codexHistory.review', 'Review setting')}
+              <ArrowRight className="size-3.5" aria-hidden />
+            </span>
+          ),
           onClick: () => {
-            const { openSettingsTarget, openSettingsPage, setSettingsSearchQuery } =
-              useAppStore.getState()
-            openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
+            const { openSettingsTarget, openSettingsPage } = useAppStore.getState()
+            openSettingsTarget({
+              pane: 'agents',
+              repoId: null,
+              hostScope: { kind: 'local' },
+              sectionId: getSettingsTitleTargetId(getDeleteAgentHistorySearchEntry().title)
+            })
             openSettingsPage()
-            setSettingsSearchQuery(getDeleteAgentHistorySearchEntry().title)
           }
         }
       }

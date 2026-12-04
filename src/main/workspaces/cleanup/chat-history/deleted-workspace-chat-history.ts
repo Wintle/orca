@@ -25,6 +25,7 @@ import {
 } from './deleted-workspace-native-chats'
 import { isChatStillIdleInGoneFolder } from './transcript-last-cwd'
 import { checkCodexRolloutStillIdleInGoneFolder } from './codex-rollout-last-cwd'
+import { listedCatalogRevision } from './listed-catalog-revision'
 import { parseWslUncPath } from '../../../../shared/file-access/wsl-paths'
 import {
   createCodexRolloutDeleteKeptCounts,
@@ -168,7 +169,8 @@ export async function sweepDeletedWorkspaceChatHistory(
             const verdict = await checkCodexRolloutStillIdleInGoneFolder(
               target.filePath,
               key,
-              Date.now()
+              Date.now(),
+              deps.signal
             )
             if (verdict !== 'eligible') {
               if (verdict === 'idleGrace') {
@@ -264,8 +266,15 @@ function runDeletedWorkspaceChatHistorySweep(
   }
   const writerLocks = createCodexWriterLockSession()
   const codexKept = createCodexRolloutDeleteKeptCounts()
-  const listCodexHomes = () => listHostCodexRolloutHomes(store.getSettings())
-  return sweepDeletedWorkspaceChatHistory({
+  const readHomes = () => listHostCodexRolloutHomes(store.getSettings())
+  let frozenHomes: ReturnType<typeof readHomes> | undefined
+  let forkScan: ReturnType<typeof references.scan> | undefined
+  const listCodexHomes = estimate ? () => (frozenHomes ??= readHomes()) : readHomes
+  const sweepReferences = estimate
+    ? { ...references, scan: (homes: readonly string[]) => (forkScan ??= references.scan(homes)) }
+    : references
+  const revision = estimate ? listedCatalogRevision(store) : null
+  const swept = sweepDeletedWorkspaceChatHistory({
     store,
     now: Date.now(),
     signal,
@@ -293,7 +302,7 @@ function runDeletedWorkspaceChatHistorySweep(
               codex,
               shouldDelete,
               listCodexHomes,
-              references,
+              sweepReferences,
               stillGone,
               { referenceScope: 'backfill', writerLocks, kept: codexKept, signal, estimate }
             )
@@ -314,7 +323,26 @@ function runDeletedWorkspaceChatHistorySweep(
     isOrcaChatsEnabled: () =>
       !estimate && store.getSettings().deleteOrcaChatsWithWorkspace === true,
     onSummary: estimate ? () => undefined : undefined
-  }).finally(async () => {
+  })
+  const checked = estimate
+    ? swept.then(async (result) => {
+        if (result.transcripts.freedBytes === 0) {
+          return result
+        }
+        const homes = await listCodexHomes()
+        const current = await readHomes()
+        // A read-only estimate can validate the fork inventory once, without relisting it per name.
+        if (
+          JSON.stringify(current) !== JSON.stringify(homes) ||
+          (await references.refresh(homes.homes, true)) !== true ||
+          listedCatalogRevision(store) !== revision
+        ) {
+          result.transcripts.freedBytes = 0
+        }
+        return result
+      })
+    : swept
+  return checked.finally(async () => {
     try {
       if (!estimate || !signal.aborted) {
         await references.save()

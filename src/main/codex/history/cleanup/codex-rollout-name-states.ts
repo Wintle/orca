@@ -17,6 +17,7 @@ export type NameState = {
   content: string | null
   version: string
   size: number
+  allocatedBytes: number
   nlink: bigint
 }
 
@@ -69,6 +70,9 @@ export async function readName(name: RolloutName): Promise<NameState | null> {
       target?.mtimeNs
     ].join(':'),
     size: Number(target?.size ?? 0n),
+    allocatedBytes: Number(
+      target ? (process.platform === 'win32' ? target.size : target.blocks * 512n) : 0n
+    ),
     nlink: entry.nlink
   }
 }
@@ -85,7 +89,7 @@ export async function readNames(names: readonly RolloutName[]): Promise<NameStat
 }
 
 /** Space returns only when a file's last link goes, so each file counts once and only then. */
-export function freedBytesOf(removed: readonly NameState[]): number {
+export function freedBytesOf(removed: readonly NameState[], estimate = false): number {
   const linksByContent = new Map<string, { state: NameState; removed: number }>()
   for (const state of removed) {
     if (state.isHardLink && state.content) {
@@ -97,7 +101,7 @@ export function freedBytesOf(removed: readonly NameState[]): number {
   let bytes = 0
   for (const { state, removed: count } of linksByContent.values()) {
     if (BigInt(count) >= state.nlink) {
-      bytes += state.size
+      bytes += estimate ? state.allocatedBytes : state.size
     }
   }
   return bytes

@@ -32332,7 +32332,7 @@
     "dontShowAgain": "Don't show again",
     "codexHistory": {
       "title": "Free up space from Codex history",
-      "description": "About {{size}} of Codex history from deleted workspaces can be removed.",
+      "description": "Orca found {{size}} of Codex history eligible for cleanup.",
       "descriptionWithoutSize": "Review automatic cleanup for history from deleted workspaces.",
       "review": "Review setting"
     }

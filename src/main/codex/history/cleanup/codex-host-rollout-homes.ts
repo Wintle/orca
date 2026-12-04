@@ -8,8 +8,8 @@ import { parseWslUncPath } from '../../../../shared/file-access/wsl-paths'
 import { configuredAdditionalCodexHomePaths } from '../../../ai-vault/discovery/ai-vault-scan-roots'
 import { codexHomeSessionsDir } from '../../../ai-vault/discovery/session-scanner-roots'
 import {
-  assertOwnedHostCodexManagedHomePath,
-  UntrustedManagedCodexHomeError,
+  ManagedCodexHomeTemporarilyUnavailableError,
+  resolveHostCodexManagedHomeVerdictAsync,
   type CodexAccountHomeCandidate
 } from '../../../codex-accounts/managed-homes/host-codex-managed-home-ownership'
 import { GUEST_CODEX_ACCOUNTS_ROOT_SEGMENTS } from '../../../codex-accounts/managed-homes/guest-codex-account-homes'
@@ -42,25 +42,24 @@ async function listAccountHomeCandidates(
 }
 
 /** The candidates' homes Orca owns; one that can't be read throws, since its copy may be in use. */
-function ownedAccountHomes(candidates: readonly CodexAccountHomeCandidate[]): string[] {
+async function ownedAccountHomes(
+  candidates: readonly CodexAccountHomeCandidate[]
+): Promise<string[]> {
   const homes: string[] = []
   for (const { accountsRoot, accountId } of candidates) {
     const home = join(accountsRoot, accountId, 'home')
-    try {
-      assertOwnedHostCodexManagedHomePath({
-        candidatePath: home,
-        managedAccountsRoot: accountsRoot,
-        systemCodexHomePath: getSystemCodexHomePath(),
-        expectedAccountId: accountId
-      })
-    } catch (error) {
-      // Not Orca's (redirected or never set up): Orca neither launches nor links into it.
-      if (error instanceof UntrustedManagedCodexHomeError) {
-        continue
-      }
-      throw error
+    const verdict = await resolveHostCodexManagedHomeVerdictAsync({
+      candidatePath: home,
+      managedAccountsRoot: accountsRoot,
+      systemCodexHomePath: getSystemCodexHomePath(),
+      expectedAccountId: accountId
+    })
+    if (verdict.kind === 'indeterminate') {
+      throw new ManagedCodexHomeTemporarilyUnavailableError(undefined, { cause: verdict.error })
     }
-    homes.push(home)
+    if (verdict.kind === 'owned') {
+      homes.push(home)
+    }
   }
   return homes
 }
@@ -120,7 +119,7 @@ export async function listHostCodexRolloutHomes(
       dirname(codexHomeSessionsDir()),
       getSystemCodexHomePath(),
       resolveOrcaManagedCodexHomePath(),
-      ...ownedAccountHomes(accounts),
+      ...(await ownedAccountHomes(accounts)),
       ...configuredAdditionalCodexHomePaths()
     ]),
     // Kept even inside WSL: a host folder can link into it.

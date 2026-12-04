@@ -94,7 +94,9 @@ async function nextNotice(
     // Why: a reading this window walked away from (blur) says nothing; an hour's rest bounds the
     // walks repeated focus changes could restart, and the notice can still show after it.
     if (tracking.codexHistoryLeft) {
-      restPerfNotice('codex-history', Date.now(), 'abandoned')
+      if (!reading) {
+        restPerfNotice('codex-history', Date.now(), 'abandoned')
+      }
       return null
     }
     if (reading?.status !== 'large') {
