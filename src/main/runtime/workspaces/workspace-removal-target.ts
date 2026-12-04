@@ -118,9 +118,10 @@ export abstract class OrcaRuntimeWithResolveWorktreeRemovalTarget extends Runtim
                   allowUnverifiedStop: allowUnverifiedPtyStop
                 })
             }),
-          options.force === true,
+          options.force,
           options.deleteBranch
-        )
+        ),
+      options.force
     )
   }
 

@@ -208,7 +208,8 @@ export async function sweepDeletedWorkspaceAgentTranscriptsBatch(
       ? await sweepGoneWorkspaceFolderGroups(
           { ...deps, listed, parentIds: parents.ids },
           matched,
-          (key, group, stillGone) => deleteTranscriptTargets(deps, key, group, stillGone)
+          (key, group, stillGone) => deleteTranscriptTargets(deps, key, group, stillGone),
+          deps.prepareTargets ? (groups) => deps.prepareTargets?.(groups.flat()) : undefined
         )
       : { deleted: 0, failed: 0, freedBytes: 0 }
   return { ...swept, deferred: [...deferredById.values()] }
