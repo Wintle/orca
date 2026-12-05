@@ -101,7 +101,7 @@ export function createRepoUpdateSchema<T extends Readonly<Record<string, z.ZodTy
         .optional(),
       externalWorktreeDiscoverySuppressedAt: z.number().finite().nullable().optional(),
       hiddenAt: z.number().finite().nullable().optional(),
-      projectGroupId: OptionalString.nullable().optional(),
+      projectGroupId: z.string().trim().min(1).nullable().optional(),
       browserProfileId: OptionalString.nullable().optional(),
       projectGroupOrder: OptionalFiniteNumber.nullable().optional(),
       sourceControlAi: RepoSourceControlAiOverrides,

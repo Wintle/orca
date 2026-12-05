@@ -123,12 +123,15 @@ export class RuntimeProjectGroupController {
     return updated
   }
 
-  async deleteGroup(groupId: string): Promise<{ deleted: boolean }> {
+  async deleteGroup(
+    groupId: string,
+    options?: { preserveFolderWorkspaces: boolean }
+  ): Promise<{ deleted: boolean }> {
     const store = this.deps.getStore()
     if (!store?.deleteProjectGroup) {
       throw new Error('runtime_unavailable')
     }
-    const deleted = store.deleteProjectGroup(groupId)
+    const deleted = store.deleteProjectGroup(groupId, options)
     if (deleted) {
       this.deps.notifyReposChanged()
     }
