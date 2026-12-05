@@ -6,7 +6,9 @@ import {
   CommandInput,
   CommandList
 } from '@/components/ui/command'
+import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { useTranslate } from '@/i18n/use-translate'
+import { displayNativeChatModelFallbackLabel } from '@/lib/agent-session/options/minimax-model-label'
 import type {
   SessionOptionsCliUpdate,
   SessionOptionSelectChoice
@@ -33,6 +35,10 @@ type NativeChatModelComboboxProps = {
   readOnlyReason: string | null
   /** A write is in flight; the rows take no pick until it settles, and the search stays usable. */
   busy: boolean
+  /** True while the model catalog is being fetched on demand. */
+  loading?: boolean
+  /** Agent identifier for formatting opaque fallback model ids when no catalog label exists. */
+  agent?: string | null
   /** Called for a model other than the current one; the list stays as it is. */
   onSelect: (value: string) => void
   /** The chat host's own CLI, too old for models on Orca's list. */
@@ -47,6 +53,8 @@ export function NativeChatModelCombobox({
   readOnly,
   readOnlyReason,
   busy,
+  loading = false,
+  agent,
   onSelect,
   cliUpdate,
   placeholder
@@ -59,13 +67,17 @@ export function NativeChatModelCombobox({
   const [legacyExpanded, toggleLegacy] = useLegacyModelsExpanded(
     choices.some((choice) => choice.value === currentValue && choice.legacy)
   )
+  const labelFor = (choice: SessionOptionSelectChoice): string =>
+    displayNativeChatModelFallbackLabel(
+      choice.value,
+      nativeChatSessionChoiceLabel(choice, say),
+      agent
+    )
   const matcher = useMemo(() => nativeChatModelSearchMatcher(query), [query])
   // A query of only "/" or "-" filters nothing, so it browses rather than revealing search-only rows.
   const searching = matcher !== null
   // Built on a list's first search and reused after; cmdk asks for every row on every keystroke.
-  const searchTexts = searching
-    ? nativeChatModelSearchIndex(choices, (choice) => nativeChatSessionChoiceLabel(choice, say))
-    : null
+  const searchTexts = searching ? nativeChatModelSearchIndex(choices, labelFor) : null
   // Why not cmdk's scorer: it matches scattered letters and reorders the host's list.
   const modelChoiceFilter = (value: string, search: string, keywords?: string[]): number => {
     const matches = search === query ? matcher : nativeChatModelSearchMatcher(search)
@@ -86,11 +98,9 @@ export function NativeChatModelCombobox({
   const needsUpdate = cliUpdate
     ? cliUpdate.models.filter((model) => !choices.some((choice) => choice.value === model.id))
     : []
-  const duplicateDetails = nativeChatModelDuplicateNameDetails(listed, (choice) =>
-    nativeChatSessionChoiceLabel(choice, say)
-  )
+  const duplicateDetails = nativeChatModelDuplicateNameDetails(listed, labelFor)
   const renderChoice = (choice: SessionOptionSelectChoice) => {
-    const label = nativeChatSessionChoiceLabel(choice, say)
+    const label = labelFor(choice)
     const current = choice.value === currentValue
     return (
       <AgentPickerModelRow
@@ -120,22 +130,32 @@ export function NativeChatModelCombobox({
     >
       <CommandInput ref={search} placeholder={searchLabel} value={query} onValueChange={setQuery} />
       {readOnly && readOnlyReason ? (
-        <div className="px-3 py-1.5 text-xs text-muted-foreground">{readOnlyReason}</div>
+        <div
+          className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground"
+          role="status"
+        >
+          {loading ? <LoadingSpinner className="size-3.5 shrink-0" /> : null}
+          <span className="min-w-0 flex-1">{readOnlyReason}</span>
+        </div>
       ) : null}
       <CommandList
         animateHeight
         className="max-h-[min(233px,60vh)] h-[min(var(--cmdk-list-height),233px,60vh)]"
         // cmdk rows override inherited aria-disabled, so announce pending writes on the list too.
-        aria-busy={busy}
+        aria-busy={busy || loading}
         // Keep focus in search; model changes can remove or disable the clicked option.
         onMouseDown={(event) => {
           event.preventDefault()
           search.current?.focus()
         }}
       >
-        <CommandEmpty>
-          {t('components.native-chat.composer.noModelsMatch', 'No models match your search.')}
-        </CommandEmpty>
+        {searching || (!readOnlyReason && needsUpdate.length === 0) ? (
+          <CommandEmpty>
+            {searching
+              ? t('components.native-chat.composer.noModelsMatch', 'No models match your search.')
+              : t('components.native-chat.composer.noModelsAvailable', 'No models available.')}
+          </CommandEmpty>
+        ) : null}
         <NativeChatSessionOptionWriteGroup busy={busy}>
           <CommandGroup>
             {/* One keyed array, so a row moving between sections keeps its highlight. */}

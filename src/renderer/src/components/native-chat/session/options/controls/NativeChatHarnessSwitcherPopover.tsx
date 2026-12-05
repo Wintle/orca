@@ -6,20 +6,11 @@ import { useAgentDetectionTargetForWorktree } from '@/lib/agent-session/launch/i
 import { useAgentMenuObservation } from '../../../../agent/launch-menu/use-new-tab-agent-menu-rows'
 import { useAgentLaunchPickerInventory } from '../../../../agent/use-agent-launch-picker-inventory'
 import { AgentPickerAgentTabs } from '../../../../agent/AgentPickerAgentTabs'
-import { AgentLaunchSetupPanel } from '../../../../agent/AgentLaunchSetupPanel'
-import {
-  useAgentPickerDraftScope,
-  useAgentPickerSetup
-} from '../../../../agent/agent-launch-picker-drafts'
+import { useAgentPickerDraftScope } from '../../../../agent/agent-launch-picker-drafts'
 import { agentMenuRowSupportsChat } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
-import type {
-  AgentPickerDraft,
-  AgentPickerDraftOwner,
-  AgentPickerEntry
-} from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
-import { agentPickerEffectiveChoices } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-effective-choices'
+import type { AgentPickerEntry } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type {
   SessionOptionDescriptor,
   SessionOptionsCliUpdate,
@@ -30,13 +21,11 @@ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-sessi
 import { NativeChatModelCombobox } from './NativeChatModelCombobox'
 import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
-import type { AgentSessionPendingProviderSwitchSummary } from '../../../../../../../shared/agent-session/agent-session-wire'
+import { NativeChatHarnessSwitchSetupPane } from './NativeChatHarnessSwitchSetupPane'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import {
   buildHarnessSwitcherChatEntries,
-  isInlineHarnessOptionRow,
-  pendingDraftForEntry,
-  switchOptionsFromChoices
+  isInlineHarnessOptionRow
 } from './native-chat-harness-switcher-options'
 
 type NativeChatHarnessSwitcherPopoverProps = {
@@ -52,96 +41,9 @@ type NativeChatHarnessSwitcherPopoverProps = {
   onNotePick: () => void
 }
 
-function OtherAgentSetupPane({
-  entry,
-  draftScope,
-  pendingSwitch,
-  disabled,
-  onCommit,
-  onClose
-}: {
-  entry: AgentPickerEntry
-  draftScope: AgentPickerDraftOwner
-  pendingSwitch: AgentSessionPendingProviderSwitchSummary | undefined
-  disabled: boolean
-  onCommit: (agent: TuiAgent, options: Record<string, string> | undefined) => void
-  onClose: () => void
-}): React.JSX.Element | null {
-  const t = useTranslate()
-  const seed = useMemo(() => pendingDraftForEntry(entry, pendingSwitch), [entry, pendingSwitch])
-  const setup = useAgentPickerSetup({
-    entry,
-    initial: seed,
-    seed,
-    surface: 'chat',
-    draftScope,
-    mode: 'select',
-    open: true
-  })
-  if (!setup.ready) {
-    return null
-  }
-  const commitDraft = (draft: AgentPickerDraft, close: boolean): void => {
-    const chatDraft: AgentPickerDraft = { ...draft, surface: 'chat' }
-    if (!setup.accept(chatDraft, !close)) {
-      return
-    }
-    const effective = agentPickerEffectiveChoices(entry, chatDraft)
-    onCommit(entry.agent, switchOptionsFromChoices(effective))
-    if (close) {
-      onClose()
-    }
-  }
-  return (
-    <AgentLaunchSetupPanel
-      entry={entry}
-      mode="select"
-      draft={setup.draft}
-      getDraft={setup.getDraft}
-      disabled={disabled}
-      autoFocus
-      onDraftChange={(next, edit) => {
-        const previousEffort = setup.getDraft()?.choices.options?.effort
-        setup.change(next)
-        if (edit === 'choice' || edit === 'speed') {
-          const effortPicked = edit === 'choice' && next.choices.options?.effort !== previousEffort
-          commitDraft(next, effortPicked)
-        }
-      }}
-      onPickModel={(next, close) => {
-        setup.change(next)
-        commitDraft(next, close)
-      }}
-      onUse={(next) => {
-        commitDraft(next, true)
-        return true
-      }}
-    >
-      {entry.surfaces.includes('chat') ? (
-        <div className="flex items-center justify-end border-t border-border px-2.5 py-2">
-          <Button
-            type="button"
-            size="xs"
-            disabled={disabled}
-            onClick={() => {
-              const current = setup.getDraft()
-              if (current) {
-                commitDraft(current, true)
-              }
-            }}
-          >
-            {t('components.native-chat.harnessSwitch.switchTo', 'Switch to {{agent}}', {
-              agent: entry.label
-            })}
-          </Button>
-        </div>
-      ) : null}
-    </AgentLaunchSetupPanel>
-  )
-}
-
 function HarnessSwitcherBody({
   entries,
+  loadingAgents = false,
   harnessSwitch,
   paneAgent,
   onSelectPane,
@@ -156,6 +58,7 @@ function HarnessSwitcherBody({
   onNotePick
 }: NativeChatHarnessSwitcherPopoverProps & {
   entries: AgentPickerEntry[]
+  loadingAgents?: boolean
   paneAgent: TuiAgent | null
   onSelectPane: (agent: TuiAgent) => void
 }): React.JSX.Element {
@@ -217,6 +120,7 @@ function HarnessSwitcherBody({
         <AgentPickerAgentTabs
           entries={chatEntries}
           pane={currentPaneAgent}
+          loading={loadingAgents}
           onSelect={handleSelectTab}
         />
       ) : null}
@@ -229,6 +133,8 @@ function HarnessSwitcherBody({
               readOnly={!model.settable}
               readOnlyReason={modelReason}
               busy={pendingIds.has(model.id) || harnessSwitch.switching}
+              loading={model.disabledReason === 'models-loading'}
+              agent={harnessSwitch.activeAgent}
               onSelect={(value) => onSetOption(model, value)}
               cliUpdate={cliUpdate}
               placeholder={t('agentPicker.searchAgentModels', 'Search {{agent}} models…', {
@@ -281,7 +187,7 @@ function HarnessSwitcherBody({
           ) : null}
         </>
       ) : (
-        <OtherAgentSetupPane
+        <NativeChatHarnessSwitchSetupPane
           key={paneEntry.agent}
           entry={paneEntry}
           draftScope={draftScope}
@@ -376,7 +282,13 @@ function ObservedHarnessSwitcherPopover(
     true,
     paneAgent && paneAgent !== harnessSwitch.activeAgent ? paneAgent : undefined
   )
-  return <HarnessSwitcherBody {...props} entries={observedEntries} />
+  return (
+    <HarnessSwitcherBody
+      {...props}
+      entries={observedEntries}
+      loadingAgents={observation.model.state === 'loading'}
+    />
+  )
 }
 
 /** Mounted only while the composer model/harness popover is open so closed chats add zero overhead. */

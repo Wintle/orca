@@ -91,6 +91,7 @@ function resumableStateFactoryFor(
     case 'jcode':
     case 'cline':
     case 'kimi':
+    case 'minimax-code':
     case 'kiro':
     case 'muse':
     case 'opencode':

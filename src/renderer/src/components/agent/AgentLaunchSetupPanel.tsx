@@ -140,7 +140,8 @@ export function AgentLaunchSetupPanel({
     currentModel,
     modelQuery,
     legacyExpanded,
-    modelInArguments
+    modelInArguments,
+    entry.agent
   )
   const modelList = useRef<HTMLDivElement>(null)
   const resultStart = results.find(
@@ -292,6 +293,7 @@ export function AgentLaunchSetupPanel({
                 <AgentPickerCatalogStatus
                   entry={entry}
                   message={catalogMessage}
+                  pending={catalogPending}
                   retryable={state.catalogRetryable}
                 />
               ) : null}

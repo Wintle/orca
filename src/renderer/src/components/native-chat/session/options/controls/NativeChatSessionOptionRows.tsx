@@ -51,6 +51,20 @@ function withEarlierRows(
   return gone.length === 0 ? current : sortNativeChatSessionOptions([...current, ...gone])
 }
 
+const SELF_EVIDENT_THOUGHT_LEVELS = new Set([
+  'default',
+  'none',
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'ultracode'
+])
+
 function LevelSegment(props: {
   optionId: string
   choice: SessionOptionSelectChoice
@@ -205,6 +219,13 @@ function OptionRow(props: {
       </div>
     )
   }
+  const hideInlineLabel =
+    layout === 'inline' &&
+    descriptor.category === 'thought_level' &&
+    descriptor.kind.choices.length > 0 &&
+    descriptor.kind.choices.every((choice) =>
+      SELF_EVIDENT_THOUGHT_LEVELS.has(choice.value.toLowerCase())
+    )
   return (
     <div
       className={cn(
@@ -214,10 +235,7 @@ function OptionRow(props: {
     >
       <span
         id={labelId}
-        className={cn(
-          'text-xs text-muted-foreground',
-          layout === 'inline' && descriptor.category === 'thought_level' && 'sr-only'
-        )}
+        className={cn('text-xs text-muted-foreground', hideInlineLabel && 'sr-only')}
       >
         {label}
       </span>

@@ -115,6 +115,7 @@ const NATIVE_CHAT_AGENT_PROFILES: Record<NativeChatAgent, NativeChatAgentProfile
   // Orca knows no skill folders of theirs; their sessions report what they load as commands.
   kilo: null,
   'mimo-code': null,
+  'minimax-code': null,
   omp: null,
   // Droid reports skills only once a session starts, so resting chats rely on the scan.
   droid: {

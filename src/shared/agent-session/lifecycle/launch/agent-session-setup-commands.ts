@@ -95,6 +95,13 @@ export const AGENT_SESSION_SETUP_COMMANDS = [
     windowsInstallScript: 'https://mimo.xiaomi.com/install.ps1'
   },
   {
+    agent: 'minimax-code',
+    loginCommand: ['mcode', 'acp', 'login'],
+    remoteLoginCommand: ['mcode', 'acp', 'login', '--no-browser'],
+    installCommand: 'curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash',
+    windowsInstallScript: 'https://filecdn.minimax.chat/public/install.ps1'
+  },
+  {
     agent: 'droid',
     loginCommand: ['droid'],
     slashCommand: '/login',

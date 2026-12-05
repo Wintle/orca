@@ -22,6 +22,7 @@ import {
   withComposedParts
 } from '../../../../../shared/agent-launch/picker/agent-launch-picker-catalog'
 import { AgentChoiceMenu } from './AgentChoiceMenu'
+import { formatMiniMaxCodeModelFallbackLabel } from '@/lib/agent-session/options/minimax-model-label'
 import { sourceControlActionRouteHint } from './agent-choice-route-hint'
 import { useTranslate } from '@/i18n/use-translate'
 import { classifyAgentModels } from '../../../../../shared/agent-session/options/model-catalog/legacy-agent-models'
@@ -162,7 +163,17 @@ export function AgentChoiceFields({
               label,
               legacy: classes.legacy.has(id)
             })),
-            ...(unlistedModel ? [{ value: unlistedModel, label: unlistedModel }] : [])
+            ...(unlistedModel
+              ? [
+                  {
+                    value: unlistedModel,
+                    label:
+                      agent === 'minimax-code'
+                        ? formatMiniMaxCodeModelFallbackLabel(unlistedModel)
+                        : unlistedModel
+                  }
+                ]
+              : [])
           ]}
           onChange={(model) => onSelect({ model: model === AGENT_DEFAULT_VALUE ? null : model })}
         />

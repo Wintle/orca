@@ -51,6 +51,8 @@ export function getAgentResumeArgv(
         : null
     case 'mimo-code':
       return providerSession.key === 'session_id' ? ['mimo', '--session', id] : null
+    case 'minimax-code':
+      return providerSession.key === 'session_id' ? ['mcode', `--session=${id}`] : null
     case 'droid':
       return providerSession.key === 'session_id' ? ['droid', '--resume', id] : null
     case 'grok':
