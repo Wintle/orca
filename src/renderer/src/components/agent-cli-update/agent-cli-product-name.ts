@@ -43,6 +43,8 @@ export function agentCliProductName(
       return t('agentCliUpdate.kiloProduct', NAMES.kilo)
     case 'mimo-code':
       return t('agentCliUpdate.mimoCodeProduct', NAMES['mimo-code'])
+    case 'minimax-code':
+      return t('auto.lib.agent.catalog.minimax_code_label', 'MiniMax Code')
     case 'qwen-code':
       return t('agentCliUpdate.qwenCodeProduct', NAMES['qwen-code'])
     case 'devin':

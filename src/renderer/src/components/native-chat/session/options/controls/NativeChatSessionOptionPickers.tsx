@@ -34,6 +34,7 @@ import {
   harnessSwitchOptionsLabel,
   sessionOptionTriggerCopy
 } from './native-chat-harness-switcher-options'
+import { sessionOptionModelLabel } from './session-option-model-label'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import { isAgentSessionProviderSwitchReleased } from '../../../../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch-release'
 import { useNativeChatViewGuard } from '../../../pane/ownership/native-chat-view-memory'
@@ -139,15 +140,15 @@ function SessionOptionPopover(props: {
   const effortChoice =
     effort && effort.valueSource !== 'unknown' ? selectedNativeChatChoice(effort) : null
   const knownModel = model.valueSource !== 'unknown' && selectedNativeChatChoice(model)
-  const pendingSwitch = harnessSwitch?.pendingSwitch ?? null
-  const queuedSwitch = harnessSwitch?.queuedSwitch ?? null
-  const targetSelection = harnessSwitch?.pickedTargetSelection
   const shownAgent = harnessSwitch ? harnessSwitch.selectedAgent : null
   const shownAgentLabel = shownAgent ? structuredAgentLabel(shownAgent) : null
-  const modelLabel =
-    harnessSwitch?.targetModelLabel ??
-    targetSelection?.options?.model ??
-    (pendingSwitch ? (pendingSwitch.model ?? shownAgentLabel ?? liveModelLabel) : liveModelLabel)
+  const modelLabel = sessionOptionModelLabel(harnessSwitch, {
+    label: liveModelLabel,
+    model: knownModel ? knownModel.value : model.fallbackModel,
+    agentLabel: shownAgentLabel
+  })
+  const pendingSwitch = harnessSwitch?.pendingSwitch ?? null
+  const queuedSwitch = harnessSwitch?.queuedSwitch ?? null
   const liveOptionsLabel = nativeChatOptionValuesLabel(options, say)
   const optionsLabel = harnessSwitch
     ? harnessSwitchOptionsLabel(pendingSwitch, liveOptionsLabel, say)
@@ -317,6 +318,7 @@ function SessionOptionPopover(props: {
                 readOnly={!model.settable}
                 readOnlyReason={modelReason}
                 busy={pendingIds.has(model.id)}
+                loading={model.disabledReason === 'models-loading'}
                 onSelect={(value) => set(model, value)}
                 cliUpdate={props.cliUpdate}
               />

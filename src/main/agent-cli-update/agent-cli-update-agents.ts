@@ -209,6 +209,11 @@ const AGENT_CLI_UPDATE_DEFINITIONS: Record<AgentCliUpdateAgent, AgentCliUpdateDe
         args: ['upgrade']
       }
   },
+  'minimax-code': {
+    updatesOutsideLauncher: true,
+    latest: () => npm('@minimax-ai/code'),
+    plan: () => ({ runnable: false, command: 'mcode update' })
+  },
   // On an npm build `qwen update` prints the command to run, which the failed update shows.
   // The standalone launcher runs the newest copy in its own folder.
   'qwen-code': {

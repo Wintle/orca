@@ -1,5 +1,6 @@
 import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agent-session-launch-label'
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
+import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentDedicatedChoices } from '../../../../../../../shared/agent-launch/choices/agent-launch-choices'
 import type {
   AgentPickerDraft,
@@ -101,6 +102,20 @@ export function liveHarnessPick(
     })
 }
 
+function placeholderChatEntry(agent: TuiAgent): AgentPickerEntry {
+  return {
+    agent,
+    label: structuredAgentLabel(agent),
+    rows: [],
+    surfaces: ['chat'],
+    defaultSurface: 'chat',
+    terminal: {},
+    structured: {},
+    catalog: { origin: 'unknown' },
+    catalogRead: 'settled'
+  }
+}
+
 function mergeLiveActiveCatalog(
   entry: AgentPickerEntry,
   liveModel?: SessionOptionDescriptor,
@@ -179,29 +194,23 @@ export function buildHarnessSwitcherChatEntries(
   liveModel?: SessionOptionDescriptor,
   liveOptions?: readonly SessionOptionDescriptor[]
 ): AgentPickerEntry[] {
-  const filtered = entries.filter(
+  const result = entries.filter(
     (entry) =>
       entry.surfaces.includes('chat') ||
       entry.agent === activeAgent ||
       entry.agent === selectedAgent
   )
-  const listed =
-    isTuiAgent(activeAgent) && !filtered.some((entry) => entry.agent === activeAgent)
-      ? [
-          {
-            agent: activeAgent,
-            label: structuredAgentLabel(activeAgent),
-            rows: [],
-            surfaces: ['chat'],
-            defaultSurface: 'chat',
-            terminal: {},
-            structured: {},
-            catalog: { origin: 'unknown' },
-            catalogRead: 'settled'
-          } satisfies AgentPickerEntry,
-          ...filtered
-        ]
-      : filtered
+  if (isTuiAgent(activeAgent) && !result.some((entry) => entry.agent === activeAgent)) {
+    result.unshift(placeholderChatEntry(activeAgent))
+  }
+  if (
+    isTuiAgent(selectedAgent) &&
+    selectedAgent !== activeAgent &&
+    !result.some((entry) => entry.agent === selectedAgent)
+  ) {
+    result.push(placeholderChatEntry(selectedAgent))
+  }
+  const listed = result
   // A Default level can't be set on a running session, so its level stands in as the default.
   return listed.map((entry) => {
     if (entry.agent !== activeAgent) {

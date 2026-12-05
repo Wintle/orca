@@ -66,6 +66,7 @@ export function resumableStateFactoryFor(
     case 'kimi':
     case 'kiro':
     case 'muse':
+    case 'minimax-code':
     case 'opencode':
     case 'opencode2':
     case 'zcode':

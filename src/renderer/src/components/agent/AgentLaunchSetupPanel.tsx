@@ -141,7 +141,8 @@ export function AgentLaunchSetupPanel(props: AgentLaunchSetupPanelProps) {
     currentModel,
     modelQuery,
     legacyExpanded,
-    modelInArguments
+    modelInArguments,
+    entry.agent
   )
   const modelList = useRef<HTMLDivElement>(null)
   const listScrollReveal = useScrollRevealScrollbar()
@@ -194,10 +195,9 @@ export function AgentLaunchSetupPanel(props: AgentLaunchSetupPanelProps) {
     />
   )
   const catalogBannerOutsideList = Boolean(isSwitcher && catalogMessage && !searching && hasModels)
+  const catalogProps = { entry, retryable: state.catalogRetryable, pending: catalogPending }
   const catalogStatus = catalogMessage ? (
-    <AgentPickerCatalogStatus
-      {...{ entry, message: catalogMessage, retryable: state.catalogRetryable }}
-    />
+    <AgentPickerCatalogStatus {...catalogProps} message={catalogMessage} />
   ) : null
   return (
     <div
