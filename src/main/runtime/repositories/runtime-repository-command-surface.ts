@@ -145,16 +145,20 @@ export function installRuntimeRepositoryCommandSurface(
     createProjectGroup: groups.createGroup.bind(groups),
     updateProjectGroup: groups.updateGroup.bind(groups),
     updateProjectGroups: groups.updateGroups.bind(groups),
-    deleteProjectGroup: async (groupId) => {
+    deleteProjectGroup: async (groupId, options) => {
       const deleted = getProjectGroupSubtreeIds(groups.listGroups(), groupId)
       const ids = groups
         .listFolderWorkspaces()
-        .filter((f) => deleted.has(f.projectGroupId))
+        .filter(
+          (f) =>
+            deleted.has(f.projectGroupId) &&
+            (!options?.preserveFolderWorkspaces || Boolean(f.projectId))
+        )
         .map((f) => folderWorkspaceKey(f.id))
       if (ids.length > 0) {
         target.assertNoLiveChildWorker(ids)
       }
-      return groups.deleteGroup(groupId)
+      return groups.deleteGroup(groupId, options)
     },
     moveProjectToGroup: groups.moveProject.bind(groups),
     createFolderWorkspace: groups.createFolderWorkspace.bind(groups),

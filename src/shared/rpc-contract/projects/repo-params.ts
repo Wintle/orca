@@ -25,6 +25,10 @@ export const RepoPath = lazyZodSchema(() =>
   })
 )
 
+export const RepoPathWithGroup = lazyZodSchema(() =>
+  RepoPath.extend({ projectGroupId: requiredString('Missing project group id') })
+)
+
 export const RepoCreate = lazyZodSchema(() =>
   z.object({
     parentPath: requiredString('Missing parent path'),

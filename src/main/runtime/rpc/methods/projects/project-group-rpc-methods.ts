@@ -8,10 +8,26 @@ import {
   ProjectGroupScanNested,
   ProjectGroupSelector,
   ProjectGroupUpdate,
-  ProjectGroupUpdateMany
+  ProjectGroupUpdateMany,
+  RepoPathWithGroup
 } from '../../../../../shared/rpc-contract/projects/repo-params'
 
 export const PROJECT_GROUP_METHODS = [
+  // A separate method prevents older hosts from silently registering an ungrouped repo.
+  defineMethod({
+    name: 'repo.addToGroup',
+    permission: 'workspace',
+    share: 'not-shared',
+    params: RepoPathWithGroup,
+    handler: async (params, context) => ({
+      repo: projectRepoVisibilityForClient(
+        await context.runtime.addRepo(params.path, params.kind, undefined, params.displayName, {
+          projectGroupId: params.projectGroupId
+        }),
+        context
+      )
+    })
+  }),
   defineMethod({
     name: 'projectGroup.checkHooks',
     permission: 'workspace',
@@ -51,6 +67,14 @@ export const PROJECT_GROUP_METHODS = [
     share: 'not-shared',
     params: ProjectGroupSelector,
     handler: async (params, { runtime }) => runtime.deleteProjectGroup(params.groupId)
+  }),
+  defineMethod({
+    name: 'projectGroup.remove',
+    permission: 'workspace',
+    share: 'not-shared',
+    params: ProjectGroupSelector,
+    handler: (params, { runtime }) =>
+      runtime.deleteProjectGroup(params.groupId, { preserveFolderWorkspaces: true })
   }),
   defineMethod({
     name: 'projectGroup.updateMany',

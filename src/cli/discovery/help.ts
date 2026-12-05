@@ -237,6 +237,9 @@ function formatCommandFlagHelp(flag: string, commandPath: string[]): string {
   if (command === 'chat rename' && flag === 'name') {
     return '--name <text>         New name for the chat'
   }
+  if (command.startsWith('repo group ') && flag === 'name') {
+    return '--name <name>          Sidebar group name'
+  }
   if (flag === 'key' && command === 'computer hotkey') {
     return '--key <key-combo>      Modifier chord with one key, e.g. CmdOrCtrl+A'
   }

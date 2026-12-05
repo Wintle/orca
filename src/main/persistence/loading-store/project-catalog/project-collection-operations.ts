@@ -179,8 +179,10 @@ export class ProjectCollectionOperations {
     return getProjectGroupOperations(this).setProjectGroupParents(moves)
   }
 
-  deleteProjectGroup(groupId: string): boolean {
-    return getProjectGroupOperations(this).deleteProjectGroup(groupId)
+  deleteProjectGroup(
+    ...args: Parameters<ProjectGroupPersistenceOperations['deleteProjectGroup']>
+  ): boolean {
+    return getProjectGroupOperations(this).deleteProjectGroup(...args)
   }
 
   updateProjectGroups(

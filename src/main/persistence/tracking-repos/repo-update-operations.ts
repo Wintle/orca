@@ -15,6 +15,7 @@ import { invalidateGhAccountTokenCache } from '../../github/accounts/gh-account-
 import { sanitizeRepoUpdatesForPersistence } from './repo-sanitization'
 import { isFolderRepo } from '../../../shared/repository/repo-kind'
 import { findExtraFolderWorkspaceIds } from '../../workspaces/catalog/folder-workspace-meta-presence'
+import { getNextProjectGroupOrder } from '../../../shared/project/groups/project-groups'
 
 export type RepoUpdateMutationOperations = {
   state: Pick<PersistedState, 'repos' | 'projectGroups' | 'worktreeMeta'> &
@@ -139,6 +140,13 @@ export class RepoUpdatePersistenceOperations {
     if (!repo) {
       return null
     }
+    const nextGroupId = updates.projectGroupId
+    if (
+      typeof nextGroupId === 'string' &&
+      !this.state.projectGroups.some((group) => group.id === nextGroupId)
+    ) {
+      throw new Error(`Sidebar group "${nextGroupId}" was not found.`)
+    }
     assertKindChangeKeepsFolderWorkspaces(repo, updates.kind, this.state.worktreeMeta)
     if (updates.kind === 'folder' && !isFolderRepo(repo)) {
       repo.hadGitWorktreeCatalog = true
@@ -170,15 +178,13 @@ export class RepoUpdatePersistenceOperations {
         sanitizedUpdates.worktreeVisibilitySourcePreferences = preferences
       }
     }
-    if ('projectGroupId' in sanitizedUpdates) {
-      const nextGroupId = sanitizedUpdates.projectGroupId
-      if (
-        typeof nextGroupId !== 'string' ||
-        nextGroupId.trim().length === 0 ||
-        !this.state.projectGroups.some((group) => group.id === nextGroupId)
-      ) {
-        sanitizedUpdates.projectGroupId = null
-      }
+    if (nextGroupId === undefined) {
+      delete sanitizedUpdates.projectGroupId
+    } else if (
+      nextGroupId !== (repo.projectGroupId ?? null) &&
+      sanitizedUpdates.projectGroupOrder === undefined
+    ) {
+      sanitizedUpdates.projectGroupOrder = getNextProjectGroupOrder(this.state.repos, nextGroupId)
     }
     if (sanitizedUpdates.projectGroupOrder === null) {
       delete repo.projectGroupOrder
