@@ -22,6 +22,7 @@ const focusSearch = (from: Element) =>
 export function AgentPickerAgentTabs({
   entries,
   pane,
+  loading = false,
   blankTerminal,
   defaultAgent,
   onSetDefault,
@@ -31,6 +32,7 @@ export function AgentPickerAgentTabs({
   entries: AgentPickerEntry[]
   /** Null while the Blank Terminal tile is the selected tab. */
   pane: Agent | null
+  loading?: boolean
   blankTerminal?: AgentPickerChoice
   defaultAgent?: Agent | 'blank' | null
   onSetDefault?: (agent: Agent) => void
@@ -46,6 +48,7 @@ export function AgentPickerAgentTabs({
         ref={bindHorizontalWheelScroll}
         role="tablist"
         aria-label={t('agentPicker.agents', 'Agents')}
+        aria-busy={loading || undefined}
         className="flex shrink-0 items-center overflow-x-auto border-b border-border px-1.5 hover-scrollbar-x"
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
@@ -115,6 +118,12 @@ export function AgentPickerAgentTabs({
             </AgentDefaultContextMenu>
           )
         })}
+        {loading ? (
+          <div aria-hidden="true" className="flex h-9 items-center gap-1.5 px-2">
+            <span className="size-4 animate-pulse rounded bg-muted" />
+            <span className="size-4 animate-pulse rounded bg-muted" />
+          </div>
+        ) : null}
       </div>
     </TooltipProvider>
   )

@@ -3,6 +3,8 @@ import {
   buildNewTabAgentMenuRows,
   type NewTabAgentMenuRow
 } from '../agent-launch/picker/agent-launch-picker-rows'
+import { BOT_AGENTS, BOT_HELD_BACK_AGENTS, BotSchema, isBotAgent } from '../bot-types'
+import { BOT_AGENTS_LISTING_LINKED_SKILLS } from './bot-skill-projects'
 import {
   botAgentChoices,
   botAgentsNotRunnable,
@@ -120,5 +122,25 @@ describe('botAgentsNotRunnable', () => {
     expect(missing.claude).toBeUndefined()
     expect(missing.grok).toBe('not-installed')
     expect(missing.codex).toBe('off')
+  })
+})
+
+describe('minimax-code bot support', () => {
+  it('enables minimax-code across bot schemas, choices, and linked-skills listing', () => {
+    expect(BOT_HELD_BACK_AGENTS).not.toContain('minimax-code')
+    expect(BOT_AGENTS).toContain('minimax-code')
+    expect(isBotAgent('minimax-code')).toBe(true)
+    expect(BOT_AGENTS_LISTING_LINKED_SKILLS).toContain('minimax-code')
+    expect(BotSchema.shape.agent.safeParse('minimax-code').success).toBe(true)
+
+    const model = settled([
+      { kind: 'chat', agent: 'claude' },
+      { kind: 'cli', agent: 'minimax-code', chat: true }
+    ])
+    expect(botAgentChoices(model)).toContain('minimax-code')
+    expect(botNewChatAgents({ agent: 'minimax-code' }, model)).toEqual([
+      { agent: 'minimax-code' },
+      { agent: 'claude' }
+    ])
   })
 })

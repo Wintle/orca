@@ -37,6 +37,7 @@ export const BOT_AGENTS = [
   'goose',
   'kilo',
   'mimo-code',
+  'minimax-code',
   'droid',
   'qwen-code',
   'cline',

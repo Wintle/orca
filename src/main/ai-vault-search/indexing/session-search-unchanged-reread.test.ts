@@ -64,9 +64,10 @@ it('keeps the indexed rows when a transcript is reread with only its mtime chang
   const { mtimeMs } = await stat(transcript)
   const later = new Date(mtimeMs + 3_600_000)
   await utimes(transcript, later, later)
+  const updated = await stat(transcript)
   await pass()
 
   // Rewriting would retire the session row and insert every message again under new ids.
   expect(indexed()).toEqual(before)
-  expect(store.files()[0]?.mtimeMs).toBe(later.getTime())
+  expect(store.files()[0]?.mtimeMs).toBe(updated.mtimeMs)
 })

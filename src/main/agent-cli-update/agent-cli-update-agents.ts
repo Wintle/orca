@@ -141,6 +141,11 @@ const AGENT_CLI_UPDATE_DEFINITIONS: Record<AgentCliUpdateAgent, AgentCliUpdateDe
   // Both upgrade the way they were installed, as OpenCode 1.x does.
   kilo: { latest: () => npm('@kilocode/cli'), plan: selfUpdate('upgrade') },
   'mimo-code': { latest: () => npm('@mimo-ai/cli'), plan: selfUpdate('upgrade') },
+  'minimax-code': {
+    updatesOutsideLauncher: true,
+    latest: () => npm('@minimax-ai/code'),
+    plan: () => ({ runnable: false, command: 'mcode update' })
+  },
   // On an npm build `qwen update` prints the command to run, which the failed update shows.
   // The standalone launcher runs the newest copy in its own folder.
   'qwen-code': {

@@ -1,5 +1,6 @@
 import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agent-session-launch-label'
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
+import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
 import type { AgentDedicatedChoices } from '../../../../../../../shared/agent-launch/choices/agent-launch-choices'
 import type {
   AgentPickerDraft,
@@ -60,32 +61,40 @@ export function isInlineHarnessOptionRow(descriptor: SessionOptionDescriptor): b
   )
 }
 
+function placeholderChatEntry(agent: TuiAgent): AgentPickerEntry {
+  return {
+    agent,
+    label: structuredAgentLabel(agent),
+    rows: [],
+    surfaces: ['chat'],
+    defaultSurface: 'chat',
+    terminal: {},
+    structured: {},
+    catalog: { origin: 'unknown' },
+    catalogRead: 'settled'
+  }
+}
+
 export function buildHarnessSwitcherChatEntries(
   entries: AgentPickerEntry[],
   activeAgent: string,
   selectedAgent: string
 ): AgentPickerEntry[] {
-  const filtered = entries.filter(
+  const result = entries.filter(
     (entry) =>
       entry.surfaces.includes('chat') ||
       entry.agent === activeAgent ||
       entry.agent === selectedAgent
   )
-  if (isTuiAgent(activeAgent) && !filtered.some((entry) => entry.agent === activeAgent)) {
-    return [
-      {
-        agent: activeAgent,
-        label: structuredAgentLabel(activeAgent),
-        rows: [],
-        surfaces: ['chat'],
-        defaultSurface: 'chat',
-        terminal: {},
-        structured: {},
-        catalog: { origin: 'unknown' },
-        catalogRead: 'settled'
-      },
-      ...filtered
-    ]
+  if (isTuiAgent(activeAgent) && !result.some((entry) => entry.agent === activeAgent)) {
+    result.unshift(placeholderChatEntry(activeAgent))
   }
-  return filtered
+  if (
+    isTuiAgent(selectedAgent) &&
+    selectedAgent !== activeAgent &&
+    !result.some((entry) => entry.agent === selectedAgent)
+  ) {
+    result.push(placeholderChatEntry(selectedAgent))
+  }
+  return result
 }

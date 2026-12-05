@@ -1,5 +1,6 @@
 import type { AgentSessionModelCatalogResult } from '../../../../../shared/agent-session/agent-session-wire'
 import { getAgentSessionOptionLaunchCatalog } from '../../../../../shared/agent-session/options/agent-session-option-catalog'
+import { formatMiniMaxCodeModelFallbackLabel } from '../../../lib/agent-session/options/minimax-model-label'
 
 export function botSettingsModelLabel(
   agent: string,
@@ -19,6 +20,6 @@ export function botSettingsModelLabel(
   const label =
     listed?.models.find((model) => model.id === id)?.label ??
     getAgentSessionOptionLaunchCatalog(agent)?.models.find((model) => model.id === id)?.label ??
-    id
+    (agent === 'minimax-code' ? formatMiniMaxCodeModelFallbackLabel(id) : id)
   return { id, label }
 }

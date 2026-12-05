@@ -7,6 +7,7 @@ import {
   getAgentSessionOptionLaunchCatalog
 } from '../../../../shared/agent-session/options/agent-session-option-catalog'
 import { claudeListedModelLabel } from '../../../../shared/agent-session/options/model-catalog/claude-model-list-probe'
+import { formatMiniMaxCodeModelFallbackLabel } from '@/lib/agent-session/options/minimax-model-label'
 import { readHostModelCatalogSnapshot } from '@/runtime/native-chat/model-catalogs/host-model-catalog-snapshots'
 import { structuredAgentSessionTargetForHost } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
 import { agentPickerArgumentsKnown } from '../../../../shared/agent-launch/picker/agent-launch-picker-authority'
@@ -200,6 +201,10 @@ function agentLaunchModelLabel(entry: AgentPickerEntry, modelId: string): string
     listed ??
     (seed ? findCatalogModel(seed, modelId)?.label : undefined) ??
     // Claude's listing names a row by the model id it runs; reuse that naming.
-    (entry.agent === 'claude' ? claudeListedModelLabel(modelId) : modelId)
+    (entry.agent === 'claude'
+      ? claudeListedModelLabel(modelId)
+      : entry.agent === 'minimax-code'
+        ? formatMiniMaxCodeModelFallbackLabel(modelId)
+        : modelId)
   )
 }

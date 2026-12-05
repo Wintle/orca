@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
 import { useTranslate } from '@/i18n/use-translate'
 import { retryAgentPickerCatalog } from './agent-launch-picker-acquisition'
 import type { AgentPickerEntry } from '../../../../shared/agent-launch/picker/agent-launch-picker'
@@ -7,10 +8,12 @@ import type { AgentPickerEntry } from '../../../../shared/agent-launch/picker/ag
 export function AgentPickerCatalogStatus({
   entry,
   message,
+  pending = false,
   retryable
 }: {
   entry: AgentPickerEntry
   message: string
+  pending?: boolean
   retryable: boolean
 }) {
   const t = useTranslate()
@@ -20,6 +23,7 @@ export function AgentPickerCatalogStatus({
       className="flex min-h-9 items-center gap-2 px-2.5 py-1.5 text-xs text-muted-foreground"
       role="status"
     >
+      {pending ? <LoadingSpinner className="size-3.5 shrink-0" /> : null}
       <span className="min-w-0 flex-1">{message}</span>
       {retryable && ownerKey ? (
         <Button

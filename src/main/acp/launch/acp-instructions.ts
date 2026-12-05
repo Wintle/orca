@@ -177,8 +177,8 @@ export const deliverKiroInstructions = keptWithSession(async ({ text }) => ({
   sessionMeta: { kiro: { steering: [{ name: 'orca', inclusion: 'always', content: text }] } }
 }))
 
-// Droid rebuilds its system prompt at every start from the file each launch passes.
-export const deliverDroidInstructions = givenEachStart(async ({ file }) => ({
+// Droid and MiniMax Code read the appended prompt file at process startup.
+export const deliverAppendSystemPromptFileInstructions = givenEachStart(async ({ file }) => ({
   args: ['--append-system-prompt-file', await file()]
 }))
 

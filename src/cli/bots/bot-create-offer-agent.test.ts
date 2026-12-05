@@ -93,6 +93,12 @@ describe('orca bot create --offer --agent', () => {
     const { sent, failure } = await offerOn([BOTS_CREATE_OFFER_AGENT_RUNTIME_CAPABILITY], 'claude')
     expect(failure).toBeNull()
     expect(sent).toEqual([expect.objectContaining({ agent: 'claude', name: 'Design critic' })])
+
+    const minimax = await offerOn([BOTS_CREATE_OFFER_AGENT_RUNTIME_CAPABILITY], 'minimax-code')
+    expect(minimax.failure).toBeNull()
+    expect(minimax.sent).toEqual([
+      expect.objectContaining({ agent: 'minimax-code', name: 'Design critic' })
+    ])
   })
 
   it('sends nothing to an older host, which would drop the agent and make the card on the caller’s', async () => {
