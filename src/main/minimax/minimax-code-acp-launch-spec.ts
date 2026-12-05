@@ -4,6 +4,10 @@ import { directoryAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { deliverAppendSystemPromptFileInstructions } from '../acp/launch/acp-instructions'
 import { agentSessionSetupFor } from '../../shared/agent-session/lifecycle/launch/agent-session-setup-commands'
+import {
+  miniMaxCodeListedSelection,
+  resolveMiniMaxCodeChatModel
+} from './minimax-code-model-selection'
 
 const MINIMAX_DATA_DIR = 'MINIMAX_DATA_DIR'
 const dataDirectory = (homePath: string) => join(homePath, '.minimax')
@@ -35,6 +39,9 @@ const busyPrompt = 'A prompt is already active for this session.'
 const dialect: AcpDialect = {
   permissionConfig: { category: '_permission', defaultId: 'permissionMode' },
   probesModelEfforts: true,
+  unlistedChatModel: resolveMiniMaxCodeChatModel,
+  listedSelection: miniMaxCodeListedSelection,
+  requiresOfferedEffort: true,
   sessionInOtherFolder: (error) =>
     error.code === -32602 && error.message.startsWith(differentWorkspace),
   reopenRefusedKeepSession: (error) =>
