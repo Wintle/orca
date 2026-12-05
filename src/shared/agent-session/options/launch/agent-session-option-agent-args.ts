@@ -69,6 +69,17 @@ const AGENT_REQUIRED_VALUE_OPTIONS: Partial<Record<AgentType, readonly string[]>
     '--prompt-template',
     '--theme'
   ],
+  'minimax-code': [
+    '-m',
+    '--model',
+    '--advisor',
+    '--mode',
+    '--tui-mode',
+    '--system-prompt',
+    '--system-prompt-file',
+    '--append-system-prompt',
+    '--append-system-prompt-file'
+  ],
   cursor: [
     '--api-key',
     '-H',

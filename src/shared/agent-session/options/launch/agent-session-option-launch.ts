@@ -200,8 +200,11 @@ function resolveModelOptionLaunch(
     const composedModelId = catalog.composeModelValue
       ? catalog.composeModelValue(modelId, modelValues)
       : modelId
-    args.push(...catalog.modelApply.launchArgs(composedModelId))
-    appliedValues.model = modelId
+    const modelArgs = catalog.modelApply.launchArgs(composedModelId)
+    if (modelArgs.length > 0) {
+      args.push(...modelArgs)
+      appliedValues.model = modelId
+    }
   }
   for (const option of modelOptions) {
     const value = modelValues[option.id]

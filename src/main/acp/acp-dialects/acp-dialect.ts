@@ -205,8 +205,8 @@ export type AcpModelCommandReply =
 export type AcpListedChatModel = {
   model: string
   effort?: string
-  fastMode: 'true' | 'false'
-  thinking: 'true' | 'false'
+  fastMode?: 'true' | 'false'
+  thinking?: 'true' | 'false'
 }
 
 /** Hooks interpret extensions; lifecycle and row identity stay shared. */
@@ -292,6 +292,8 @@ export type AcpDialect = {
   listedSelection?: StructuredAgentListedSelection
   /** Native thinking choices remain valid across models; the agent clamps unsupported levels. */
   clampsUnlistedEffort?: true
+  /** A missing effort menu means the running model does not support selecting effort. */
+  requiresOfferedEffort?: true
   /** Opt-in because advertising forms changes agent behaviour; requests use the generic handlers. */
   clientCapabilities?: Pick<ClientCapabilities, 'elicitation' | '_meta'>
   /** Requests that name no session; they belong to the chat's own. */

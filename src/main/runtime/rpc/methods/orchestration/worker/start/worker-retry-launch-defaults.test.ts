@@ -290,11 +290,11 @@ describe('worker-start --retry-of launch preference rehydration', () => {
   it('preserves --terminal reuse guards without injecting launch defaults', async () => {
     const { db, runtime, callStart, startFailedAttempt } = createRetryStartFixture()
     activeDb = db
+    vi.spyOn(runtime, 'resolveOrchestrationAgentLauncher').mockReturnValue('minimax-code')
     const first = await startFailedAttempt(
       {
-        agent: 'codex',
-        model: 'gpt-5.2-codex',
-        effort: 'high'
+        agent: 'minimax-code',
+        model: 'minimax/MiniMax-M4'
       },
       { releaseTerminal: false }
     )
@@ -305,7 +305,7 @@ describe('worker-start --retry-of launch preference rehydration', () => {
         from: 'term_coord',
         retryOf: first.dispatchId,
         terminal: first.terminalHandle,
-        agent: 'codex'
+        agent: 'minimax-code'
       })
     ).rejects.toMatchObject({
       code: 'invalid_argument',
@@ -319,7 +319,7 @@ describe('worker-start --retry-of launch preference rehydration', () => {
         from: 'term_coord',
         retryOf: first.dispatchId,
         terminal: first.terminalHandle,
-        model: 'gpt-5.2-codex'
+        model: 'minimax/MiniMax-M3.1-Flash'
       })
     ).rejects.toMatchObject({
       code: 'invalid_argument',

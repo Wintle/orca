@@ -101,6 +101,17 @@ it('reads and switches opaque model choices, then closes the unprompted listing 
     configId: 'model',
     value: second
   })
+  const listedModels = [
+    { id: first, label: 'M4' },
+    { id: second, label: 'Fixture · thinking' }
+  ]
+  expect(spec.dialect.unlistedChatModel?.('minimax/MiniMax-M4', listedModels)).toEqual({
+    model: first
+  })
+  expect(
+    spec.dialect.unlistedChatModel?.('custom_provider:fixture/fixture-model', listedModels)
+  ).toBeNull()
+  expect(options.refusesEffort('high')).toBe(true)
 })
 
 it('delivers bot SOUL, MEMORY, and linked skills via --append-system-prompt-file on each start', async () => {
