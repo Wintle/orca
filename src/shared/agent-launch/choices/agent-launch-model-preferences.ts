@@ -7,6 +7,7 @@ import {
   getAgentSessionOptionLaunchCatalog
 } from '../../agent-session/options/agent-session-option-catalog'
 import { piModelOptionIdRefusal } from '../../agent-session/options/catalog-providers/agent-session-option-catalog-pi'
+import { isMiniMaxCodeModelSelector } from '../../agent-session/options/catalog-providers/agent-session-option-catalog-minimax-code'
 import { resolveAgentSessionOptionLaunch } from '../../agent-session/options/launch/agent-session-option-launch'
 import type { AgentLaunchSurface } from '../contracts/agent-launch-surface'
 import type { TuiAgent } from '../catalog/tui-agent'
@@ -27,13 +28,23 @@ export type AgentLaunchModelPreferenceCheck =
   | { preferences: AgentLaunchPreferences | undefined }
   | { refusal: AgentLaunchModelPreferenceRefusal }
 
-export function isStructuredOnlyWorkerLaunchPreferences(agent: TuiAgent): boolean {
+export function terminalAgentLaunchPreferencesRefusal(
+  agent: TuiAgent,
+  options: Readonly<Record<string, unknown>> | undefined
+): string | undefined {
+  const model = typeof options?.model === 'string' && options.model.trim()
+  const effort = typeof options?.effort === 'string' && options.effort.trim()
+  if (!model && !effort) {
+    return undefined
+  }
   const catalog = getAgentSessionOptionLaunchCatalog(agent)
-  return Boolean(catalog?.supportsWorkerLaunchPreferences && !catalog.modelApply.launchArgs)
-}
-
-export function structuredOnlyModelLaunchRefusal(agent: TuiAgent): string {
-  return `Agent ${agent} only supports --model and --effort in Chat mode. Switch ${agent} to Chat mode (or pass --surface chat), or omit --model.`
+  if (catalog?.supportsWorkerLaunchPreferences && !catalog.modelApply.launchArgs) {
+    return `Agent ${agent} only supports --model and --effort in Chat mode. Switch ${agent} to Chat mode (or pass --surface chat), or omit --model.`
+  }
+  if (agent === 'minimax-code' && effort) {
+    return 'Agent minimax-code only supports --effort in Chat mode. Switch minimax-code to Chat mode or omit --effort.'
+  }
+  return undefined
 }
 
 export function checkAgentLaunchModelPreferences(args: {
@@ -71,14 +82,20 @@ export function checkAgentLaunchModelPreferences(args: {
       `Agent ${args.agent} does not support launch-time model selection. Omit --model to run the model from its own config.`
     )
   }
-  const structuredOnly = !catalog.modelApply.launchArgs
-  if (structuredOnly && args.surface === 'terminal') {
-    return refuse('invalid_argument', structuredOnlyModelLaunchRefusal(args.agent))
+  const terminalRefusal = terminalAgentLaunchPreferencesRefusal(args.agent, args)
+  if (args.surface === 'terminal' && terminalRefusal) {
+    return refuse('invalid_argument', terminalRefusal)
   }
 
   const piRefusal = args.agent === 'pi' ? piModelOptionIdRefusal(args.model) : undefined
   if (piRefusal) {
     return refuse('invalid_argument', piRefusal)
+  }
+  if (args.agent === 'minimax-code' && !isMiniMaxCodeModelSelector(args.model)) {
+    return refuse(
+      'invalid_argument',
+      `Agent minimax-code needs a provider/id model, such as minimax/MiniMax-M4; got ${args.model}.`
+    )
   }
 
   if (args.effort) {
@@ -103,7 +120,7 @@ export function checkAgentLaunchModelPreferences(args: {
     model: args.model,
     ...(args.effort ? { effort: args.effort } : {})
   }
-  if (structuredOnly) {
+  if (terminalRefusal) {
     return { preferences: requested }
   }
   const resolved = resolveAgentSessionOptionLaunch(args.agent, requested, [], false)

@@ -16,10 +16,7 @@ import type { TuiAgent } from '../../shared/agent-launch/catalog/tui-agent'
 import type { SetupTrustMismatch } from '../../shared/worktree/create-types'
 import type { AgentLaunchParams } from '../../shared/rpc-contract/agent-launch/agent-launch-params'
 import { toAgentLaunchPreferences } from '../../shared/agent-launch/choices/agent-launch-preferences'
-import {
-  isStructuredOnlyWorkerLaunchPreferences,
-  structuredOnlyModelLaunchRefusal
-} from '../../shared/agent-launch/choices/agent-launch-model-preferences'
+import { terminalAgentLaunchPreferencesRefusal } from '../../shared/agent-launch/choices/agent-launch-model-preferences'
 import { OrchestrationError } from '../runtime/orchestration/orchestration-error'
 import { assertOpenCodeModelLaunchPreferencesAbsent } from '../opencode/model-launch/opencode-model-startup-plan'
 
@@ -140,30 +137,17 @@ function terminalLaunchOptions(intent: Pick<AgentLaunchIntent, 'sessionOptions' 
   return intent.sessionOptions ?? intent.chatOptions
 }
 
-function hasExplicitModelOrEffortOption(
-  options: Readonly<Record<string, unknown>> | undefined
-): boolean {
-  return (
-    (typeof options?.model === 'string' && options.model.trim().length > 0) ||
-    (typeof options?.effort === 'string' && options.effort.trim().length > 0)
-  )
-}
-
 /** Refuses, before anything exists, a terminal launch whose model/effort cannot reach its CLI,
  *  read as that terminal will receive it, after the shared preflight determines the actual route. */
 export function assertTerminalLaunchAdmissible(
   intent: AgentLaunchIntent | AgentLaunchParams,
   mode: AgentLaunchMode
 ): void {
-  if (
-    mode === 'terminal' &&
-    isStructuredOnlyWorkerLaunchPreferences(intent.agent) &&
-    hasExplicitModelOrEffortOption(intent.sessionOptions)
-  ) {
-    throw new OrchestrationError(
-      'capability_unsupported',
-      structuredOnlyModelLaunchRefusal(intent.agent)
-    )
+  if (mode === 'terminal') {
+    const message = terminalAgentLaunchPreferencesRefusal(intent.agent, intent.sessionOptions)
+    if (message) {
+      throw new OrchestrationError('capability_unsupported', message)
+    }
   }
   if (intent.reuseTerminal || intent.target.kind === 'create-worktree') {
     const options = mode === 'terminal' ? terminalLaunchOptions(intent) : intent.sessionOptions
