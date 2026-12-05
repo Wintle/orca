@@ -4,6 +4,7 @@ import {
   explicitStructuredLaunchSeedOptions,
   structuredLaunchSeedOptions
 } from '../../../../../shared/native-chat/input/session-options/native-chat-session-option-defaults'
+import { launchModelLabel } from '@/components/agent/agent-launch-model-label'
 import { botSettingsModelLabel } from './bot-settings-model-label'
 
 const catalog = {
@@ -37,4 +38,14 @@ it('keeps a late Settings reply only when it agrees with the observed menu model
     label: 'GPT-6.2-Sol'
   })
   expect(botSettingsModelLabel('codex', catalog, 'gpt-6.2-astra', 'gpt-6.2-sol')).toBeUndefined()
+})
+
+it('formats MiniMax Code opaque model ids cleanly when no catalog label is loaded', () => {
+  expect(botSettingsModelLabel('minimax-code', undefined, 'm:minimax:MiniMax-M4:v:')).toEqual({
+    id: 'm:minimax:MiniMax-M4:v:',
+    label: 'MiniMax-M4'
+  })
+  expect(launchModelLabel('minimax-code', 'm:minimax:MiniMax-M4:v:thinking')).toBe(
+    'MiniMax-M4 · thinking'
+  )
 })

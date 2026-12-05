@@ -1,10 +1,20 @@
-import { homedir } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
+import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { readSessionModels } from '../acp/discovery/acp-listing-session-models'
+import { acpLaunchInstructions } from '../acp/launch/acp-instructions'
 import { AcpStructuredOptions } from '../acp/options/acp-structured-options'
 import type { SessionConfigOption } from '../acp/generated/acp-protocol.generated'
+import { botSessionInstructions } from '../bots/bot-session-instructions'
 import { MINIMAX_CODE_LAUNCH_SPEC as spec } from './minimax-code-acp-launch-spec'
+
+const tempRoots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(tempRoots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
 
 it('pins the legacy MiniMax data directory before a later launch changes accounts', async () => {
   const legacyPath = join(homedir(), 'minimax-legacy')
@@ -91,4 +101,69 @@ it('reads and switches opaque model choices, then closes the unprompted listing 
     configId: 'model',
     value: second
   })
+})
+
+it('delivers bot SOUL, MEMORY, and linked skills via --append-system-prompt-file on each start', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'minimax-bot-instructions-'))
+  tempRoots.push(root)
+  const botHome = join(root, 'bot-home')
+  const dataDirectory = join(root, 'data')
+  await mkdir(botHome, { recursive: true })
+  await writeFile(join(botHome, 'SOUL.md'), 'Be concise. CANARY_SOUL=V1')
+  await writeFile(join(botHome, 'MEMORY.md'), '- 2026-12-05 CANARY_MEM=V1')
+
+  const bot = { id: 'b1', name: 'Scout', agent: 'minimax-code' as const, folderWorkspaceId: 'home' }
+  const context = { launched: () => {}, linkedSkillsLaunched: () => {} }
+  const firstText = await botSessionInstructions(
+    context,
+    [bot],
+    {
+      sessionId: 'chat-1',
+      provider: 'minimax-code',
+      location: { workspaceId: folderWorkspaceKey('home') },
+      providerHandleChain: [],
+      instructionsEachStart: spec.instructions?.eachStart ?? false
+    },
+    botHome,
+    '## Skills from linked projects\n\n- repo: skill-one → /repo/.agents/skills/skill-one/SKILL.md'
+  )
+  const firstLaunch = await acpLaunchInstructions(spec, dataDirectory, {
+    sessionId: 'chat-1',
+    text: firstText,
+    env: {},
+    cwd: botHome
+  })
+  expect(firstLaunch?.args).toHaveLength(2)
+  expect(firstLaunch?.args?.[0]).toBe('--append-system-prompt-file')
+  const filePath = firstLaunch!.args![1]!
+  const written1 = await readFile(filePath, 'utf8')
+  expect(written1).toContain('CANARY_SOUL=V1')
+  expect(written1).toContain('CANARY_MEM=V1')
+  expect(written1).toContain('skill-one')
+
+  await writeFile(join(botHome, 'SOUL.md'), 'Be concise. CANARY_SOUL=V2')
+  await writeFile(join(botHome, 'MEMORY.md'), '- 2026-12-05 CANARY_MEM=V2')
+  const secondText = await botSessionInstructions(
+    context,
+    [bot],
+    {
+      sessionId: 'chat-1',
+      provider: 'minimax-code',
+      location: { workspaceId: folderWorkspaceKey('home') },
+      providerHandleChain: [{ nativeId: 'mvs_existing' }],
+      instructionsEachStart: spec.instructions?.eachStart ?? false
+    },
+    botHome
+  )
+  const secondLaunch = await acpLaunchInstructions(spec, dataDirectory, {
+    sessionId: 'chat-1',
+    text: secondText,
+    env: {},
+    cwd: botHome
+  })
+  expect(secondLaunch?.args).toEqual(['--append-system-prompt-file', filePath])
+  const written2 = await readFile(filePath, 'utf8')
+  expect(written2).toContain('CANARY_SOUL=V2')
+  expect(written2).toContain('CANARY_MEM=V2')
+  expect(written2).not.toContain('CANARY_SOUL=V1')
 })
