@@ -4,11 +4,9 @@ import { isAbsolute, join } from 'node:path'
 import { DEFAULT_REPO_BADGE_COLOR } from '../../../shared/repository/appearance/repo-badge-color'
 import {
   LOCAL_EXECUTION_HOST_ID,
-  parseExecutionHostId,
   type ExecutionHostId
 } from '../../../shared/execution-host/execution-host'
 import type { Repo } from '../../../shared/repository/repo-types'
-import { isFolderRepo } from '../../../shared/repository/repo-kind'
 import { awaitWindowsHostGitEnvironmentReady } from '../../git/command-runner/host-routing/windows-host-git-environment'
 import { getRepoName } from '../../git/repositories/repository-name'
 import { invalidateAuthorizedRootsCache } from '../../ipc/worktrees/removal/registered-worktree-roots-cache'
@@ -24,6 +22,8 @@ import {
 import { runAsWslUserAct, wslDistroForPath } from '../../wsl/filesystem/wsl-unc-access-gate'
 import type { RepoCreateFailure } from '../../../shared/repository/creation/repo-create-failure-copy'
 import { getDefaultCreateProjectParent } from './default-create-project-parent'
+import { getNextProjectGroupOrder } from '../../../shared/project/groups/project-groups'
+import { reuseRegisteredRepository } from './reuse-registered-repository'
 
 type RuntimeRepositoryRegistrationDependencies = {
   getStore: () => RuntimeStore | null
@@ -40,9 +40,16 @@ export class RuntimeRepositoryRegistrationController {
     kind: 'git' | 'folder' = 'git',
     executionHostId?: ExecutionHostId | null,
     displayName?: string,
-    options?: { preserveExistingKind?: boolean }
+    options?: { preserveExistingKind?: boolean; projectGroupId?: string }
   ): Promise<Repo> {
     const store = this.requireStore()
+    const projectGroupId = options?.projectGroupId
+    const assertGroupExists = (): void => {
+      if (projectGroupId !== undefined && !store.getProjectGroup?.(projectGroupId)) {
+        throw new Error(`Sidebar group "${projectGroupId}" was not found.`)
+      }
+    }
+    assertGroupExists()
     if (!isAbsolute(path)) {
       throw new Error('Project path must be an absolute path')
     }
@@ -108,9 +115,16 @@ export class RuntimeRepositoryRegistrationController {
       findAtPath() ??
       (await findProjectAtSameRealPath(sameHostRepos(), repoPath)) ??
       sameHostRepos().find(isMainCheckout)
-    const reopen = kind === 'folder' && !options?.preserveExistingKind
+    const reuse = (repo: Repo): Promise<Repo> =>
+      reuseRegisteredRepository(store, repo, {
+        reopen: kind === 'folder' && !options?.preserveExistingKind,
+        executionHostId,
+        projectGroupId,
+        invalidate: (id) => this.invalidate(id),
+        notifyReposChanged: () => this.deps.notifyReposChanged()
+      })
     if (existing) {
-      return this.reuseExisting(store, existing, reopen, executionHostId)
+      return reuse(existing)
     }
     // This controller validated/read the path locally; runtime: is the paired-client address, not another machine.
     const { detectRepoLocalMetadata } = await import('../../repository-icons/repo-icon-autodetect')
@@ -122,8 +136,9 @@ export class RuntimeRepositoryRegistrationController {
     // A concurrent add of the same folder can finish while the awaits above are pending.
     const raceWinner = findAtPath() ?? sameHostRepos().find(isMainCheckout)
     if (raceWinner) {
-      return this.reuseExisting(store, raceWinner, reopen, executionHostId)
+      return reuse(raceWinner)
     }
+    assertGroupExists()
     const repo: Repo = {
       id: randomUUID(),
       path: repoPath,
@@ -133,6 +148,12 @@ export class RuntimeRepositoryRegistrationController {
       ...detected,
       addedAt: Date.now(),
       kind,
+      ...(projectGroupId === undefined
+        ? {}
+        : {
+            projectGroupId,
+            projectGroupOrder: getNextProjectGroupOrder(store.getRepos(), projectGroupId)
+          }),
       ...(kind === 'git' ? { externalWorktreeVisibilityLegacy: false } : {})
     }
     store.addRepo(repo)
@@ -141,38 +162,6 @@ export class RuntimeRepositoryRegistrationController {
     await prepareLocalWorktreeRootForRepo(store, repo)
     this.invalidate(repo.id)
     return store.getRepo(repo.id) ?? repo
-  }
-
-  private async reuseExisting(
-    store: RuntimeStore,
-    existing: Repo,
-    reopen: boolean,
-    executionHostId: ExecutionHostId | null | undefined
-  ): Promise<Repo> {
-    const previousKind = existing.kind
-    let repo = existing
-    if (reopen && !isFolderRepo(existing)) {
-      const { reopenProjectAsFolder } =
-        await import('../../workspaces/catalog/reopen-project-as-folder')
-      repo = await reopenProjectAsFolder(store, existing)
-    }
-    const kindChanged = repo.kind !== previousKind
-    if (kindChanged) {
-      invalidateAuthorizedRootsCache()
-    }
-    const host = parseExecutionHostId(executionHostId)
-    if (repo.executionHostId == null && host?.kind === 'runtime') {
-      const adopted = store.updateRepo(repo, { executionHostId: host.id }) ?? {
-        ...repo,
-        executionHostId: host.id
-      }
-      this.invalidate(repo.id)
-      return adopted
-    }
-    if (kindChanged) {
-      this.deps.notifyReposChanged()
-    }
-    return repo
   }
 
   async create(

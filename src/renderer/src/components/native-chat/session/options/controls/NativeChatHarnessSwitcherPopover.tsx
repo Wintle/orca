@@ -21,12 +21,12 @@ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-sessi
 import { NativeChatModelCombobox } from './NativeChatModelCombobox'
 import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
 import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
-import { NativeChatHarnessSwitchSetupPane } from './NativeChatHarnessSwitchSetupPane'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import {
   buildHarnessSwitcherChatEntries,
   isInlineHarnessOptionRow
 } from './native-chat-harness-switcher-options'
+import { NativeChatHarnessOtherAgentSetupPane } from './NativeChatHarnessOtherAgentSetupPane'
 
 type NativeChatHarnessSwitcherPopoverProps = {
   harnessSwitch: NativeChatHarnessSwitchControl
@@ -90,6 +90,15 @@ function HarnessSwitcherBody({
   ]
   const activeAgentLabel = structuredAgentLabel(harnessSwitch.activeAgent)
 
+  // Setting the running agent's model or effort is also a pick of that agent: it drops another pick.
+  const setLiveOption: typeof onSetOption = (row, value) => {
+    if (harnessSwitch.pendingSwitch && (row.id === model.id || row.category === 'thought_level')) {
+      onNotePick()
+      void harnessSwitch.switchTo(harnessSwitch.activeAgent)
+    }
+    onSetOption(row, value)
+  }
+
   // Clicking a tab browses that agent's models without committing until the user picks a model,
   // effort, Enter, or Switch — matching the launch picker.
   const handleSelectTab = (next: TuiAgent): void => {
@@ -135,7 +144,7 @@ function HarnessSwitcherBody({
               busy={pendingIds.has(model.id) || harnessSwitch.switching}
               loading={model.disabledReason === 'models-loading'}
               agent={harnessSwitch.activeAgent}
-              onSelect={(value) => onSetOption(model, value)}
+              onSelect={(value) => setLiveOption(model, value)}
               cliUpdate={cliUpdate}
               placeholder={t('agentPicker.searchAgentModels', 'Search {{agent}} models…', {
                 agent: activeAgentLabel
@@ -161,33 +170,31 @@ function HarnessSwitcherBody({
               </Button>
             </NativeChatSessionOptionWriteGroup>
           )}
-          {orderedInlineOptions.length > 0 ? (
-            <div className="flex min-h-9 min-w-0 shrink-0 items-center border-t border-border px-2.5 py-1.5">
-              <div className="min-w-0 flex-1">
-                <NativeChatSessionOptionRows
-                  options={orderedInlineOptions}
-                  shownReason={model.settable ? null : modelReason}
-                  pendingIds={pendingIds}
-                  divided={false}
-                  layout="inline"
-                  onSet={onSetOption}
-                  onAction={onAction}
-                />
-              </div>
+          <div className="flex min-h-9 min-w-0 shrink-0 items-center border-t border-border px-2.5 py-1.5">
+            <div className="min-w-0 flex-1">
+              <NativeChatSessionOptionRows
+                options={orderedInlineOptions}
+                shownReason={model.settable ? null : modelReason}
+                pendingIds={pendingIds}
+                divided={false}
+                layout="inline"
+                onSet={setLiveOption}
+                onAction={onAction}
+              />
             </div>
-          ) : null}
+          </div>
           {extraOptions.length > 0 ? (
             <NativeChatSessionOptionRows
               options={extraOptions}
               shownReason={model.settable ? null : modelReason}
               pendingIds={pendingIds}
-              onSet={onSetOption}
+              onSet={setLiveOption}
               onAction={onAction}
             />
           ) : null}
         </>
       ) : (
-        <NativeChatHarnessSwitchSetupPane
+        <NativeChatHarnessOtherAgentSetupPane
           key={paneEntry.agent}
           entry={paneEntry}
           draftScope={draftScope}
@@ -197,9 +204,9 @@ function HarnessSwitcherBody({
               : undefined
           }
           disabled={harnessSwitch.switching}
-          onCommit={(agent, nextOptions) => {
+          onCommit={(agent, nextOptions, modelLabel) => {
             onNotePick()
-            void harnessSwitch.switchTo(agent, nextOptions)
+            return harnessSwitch.switchTo(agent, nextOptions, modelLabel)
           }}
           onClose={onClose}
         />

@@ -1,3 +1,4 @@
+import type { AgentPickerEdit } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker-edits'
 import { structuredAgentLabel } from '@/lib/agent-session/launch/structured-agent-session-launch-label'
 import { isTuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent-config'
 import type { TuiAgent } from '../../../../../../../shared/agent-launch/catalog/tui-agent'
@@ -8,6 +9,10 @@ import type {
 } from '../../../../../../../shared/agent-launch/picker/agent-launch-picker'
 import type { AgentSessionPendingProviderSwitchSummary } from '../../../../../../../shared/agent-session/agent-session-wire'
 import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+import {
+  nativeChatSessionChoiceShortLabel,
+  type NativeChatSessionOptionSay
+} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
 
 export function switchOptionsFromChoices(
   choices: AgentDedicatedChoices
@@ -97,4 +102,40 @@ export function buildHarnessSwitcherChatEntries(
     result.push(placeholderChatEntry(selectedAgent))
   }
   return result
+}
+
+/**
+ * Whether a draft edit in another agent's pane is committed, and whether that closes the picker.
+ * Effort is a slider stepped by arrow keys, so no edit here closes it; a model pick or Use does.
+ */
+export function harnessDraftEditCommit(edit: AgentPickerEdit['kind']): { close: boolean } | null {
+  return edit === 'choice' || edit === 'speed' ? { close: false } : null
+}
+
+/** The pill's options label; a pick of another agent shows through pendingSwitch, localized. */
+export function harnessSwitchOptionsLabel(
+  pendingSwitch: AgentSessionPendingProviderSwitchSummary | null,
+  liveOptionsLabel: string,
+  say: NativeChatSessionOptionSay
+): string {
+  if (!pendingSwitch) {
+    return liveOptionsLabel
+  }
+  return pendingSwitch.effort
+    ? nativeChatSessionChoiceShortLabel(
+        { value: pendingSwitch.effort, label: pendingSwitch.effort },
+        say,
+        'effort'
+      )
+    : ''
+}
+
+export function switchModelLabel(
+  entry: AgentPickerEntry,
+  choices: AgentDedicatedChoices
+): string | undefined {
+  if (typeof choices.model !== 'string' || !entry.catalog || !('models' in entry.catalog)) {
+    return undefined
+  }
+  return entry.catalog.models.find((item) => item.id === choices.model)?.label
 }

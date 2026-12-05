@@ -14,12 +14,12 @@ import {
   nativeChatOptionsPillTitle,
   nativeChatOptionValuesLabel,
   nativeChatSessionChoiceLabel,
-  nativeChatSessionChoiceShortLabel,
   nativeChatSessionOptionDisabledReason,
   selectedNativeChatChoice
 } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
 import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+import { harnessSwitchOptionsLabel } from './native-chat-harness-switcher-options'
 
 /** A descriptor write in flight; its value shows until it settles. */
 export type PendingSessionOptionPick = { id: string; value?: SessionOptionValue }
@@ -89,24 +89,17 @@ export function buildSessionOptionPillSummary({
     : model.fallbackModel
       ? displayNativeChatModelFallbackLabel(model.fallbackModel, rawLiveModelLabel, shownAgent)
       : rawLiveModelLabel
-  const pendingModelLabel = pendingSwitch?.model
-    ? shownAgent === 'minimax-code'
-      ? formatMiniMaxCodeModelFallbackLabel(pendingSwitch.model)
-      : pendingSwitch.model
-    : null
-  const modelLabel = pendingSwitch
-    ? (pendingModelLabel ?? shownAgentLabel ?? liveModelLabel)
-    : liveModelLabel
+  const pendingModel = harnessSwitch?.pickedTargetSelection?.options?.model ?? pendingSwitch?.model
+  const pendingModelLabel =
+    pendingModel && shownAgent === 'minimax-code'
+      ? formatMiniMaxCodeModelFallbackLabel(pendingModel)
+      : pendingModel
+  const modelLabel =
+    harnessSwitch?.targetModelLabel ??
+    pendingModelLabel ??
+    (pendingSwitch ? (shownAgentLabel ?? liveModelLabel) : liveModelLabel)
   const liveOptionsLabel = nativeChatOptionValuesLabel(options, say)
-  const optionsLabel = pendingSwitch
-    ? pendingSwitch.effort
-      ? nativeChatSessionChoiceShortLabel(
-          { value: pendingSwitch.effort, label: pendingSwitch.effort },
-          say,
-          'effort'
-        )
-      : ''
-    : liveOptionsLabel
+  const optionsLabel = harnessSwitchOptionsLabel(pendingSwitch, liveOptionsLabel, say)
   const baseTooltipLabel = pendingSwitch
     ? [modelLabel, shownAgentLabel !== modelLabel ? shownAgentLabel : null, optionsLabel || null]
         .filter(Boolean)
