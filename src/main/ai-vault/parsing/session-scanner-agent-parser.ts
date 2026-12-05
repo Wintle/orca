@@ -181,5 +181,7 @@ export async function parseAgentSessionFile(
         : parseKiroSessionFile(candidate.file, platform, messages, onSkippedRecords, signal)
     case 'dsh':
       return parseDshSessionFile(candidate.file, platform, messages, signal, onSkippedRecords)
+    case 'minimax-code':
+      return null
   }
 }

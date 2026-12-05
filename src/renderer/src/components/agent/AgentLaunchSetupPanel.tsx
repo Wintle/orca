@@ -140,7 +140,8 @@ export function AgentLaunchSetupPanel({
     currentModel,
     modelQuery,
     legacyExpanded,
-    modelInArguments
+    modelInArguments,
+    entry.agent
   )
   const modelList = useRef<HTMLDivElement>(null)
   const listScrollReveal = useScrollRevealScrollbar()
@@ -190,6 +191,7 @@ export function AgentLaunchSetupPanel({
   const catalogStatus = catalogMessage ? (
     <AgentPickerCatalogStatus
       {...{ entry, message: catalogMessage, retryable: state.catalogRetryable }}
+      pending={catalogPending}
     />
   ) : null
   return (

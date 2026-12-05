@@ -190,6 +190,7 @@ export const AI_VAULT_SCOPE_CWD_SOURCES: Record<AiVaultAgent, SessionScopeCwdSou
   },
   // A cwd recorded mid-file, a sidecar join, a shared index, or a database row.
   hermes: PARSE,
+  'minimax-code': PARSE,
   antigravity: PARSE,
   copilot: PARSE,
   opencode2: PARSE,

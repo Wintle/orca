@@ -8,6 +8,7 @@ import {
   textActionArgumentsOwnEffort
 } from '../../../../shared/agent-launch/picker/agent-launch-picker-text-action'
 import { withLaunchEffortDefault } from './agent-launch-setup-default-effort'
+import { formatMiniMaxCodeModelFallbackLabel } from '@/lib/agent-session/options/minimax-model-label'
 import { translate } from '@/i18n/i18n'
 import { sayAgentSessionFailureTranslated } from '../native-chat/messages/notices/agent-session-failure-words-text'
 import type { Translate } from '@/i18n/use-translate'
@@ -204,14 +205,22 @@ export function agentLaunchSetupCatalogState(
   const hasModels = models.some((model) => !model.hidden)
   const hasUsableModels =
     hasModels || Boolean(currentModel && !models.some((model) => model.id === currentModel))
-  const catalogPending = !hasUsableModels && entry.catalogRead === 'pending'
-  const settled = !hasUsableModels && !catalogPending
+  const catalogPending = !hasModels && entry.catalogRead === 'pending'
+  const settled = !hasModels && !catalogPending
   const unsupported =
+    !hasUsableModels &&
     settled &&
     (entry.catalogRead === 'unsupported' ||
       (!hasModels && entry.catalog.origin === 'unknown' && entry.catalogRead === undefined))
+  const commandRefused =
+    surface === 'chat' && entry.catalog.unavailable?.reason === 'agentCommandNotRunnable'
+  const hasExplicitProblem =
+    entry.catalogRead === 'failed' ||
+    entry.catalog.unavailable?.reason === 'notSignedIn' ||
+    entry.catalog.unavailable?.reason === 'cliMissing' ||
+    commandRefused
   const missing =
-    !settled || unsupported
+    !settled || unsupported || (hasUsableModels && !hasExplicitProblem)
       ? null
       : entry.catalogRead === 'failed'
         ? t('agentPicker.catalogLoadFailed', 'Could not load {{agent}} models.', {
@@ -234,8 +243,6 @@ export function agentLaunchSetupCatalogState(
                   agent: entry.label
                 })
               : null
-  const commandRefused =
-    surface === 'chat' && entry.catalog.unavailable?.reason === 'agentCommandNotRunnable'
   const catalogMessage = catalogPending
     ? t('agentPicker.catalogLoading', 'Loading models…')
     : commandRefused
@@ -247,7 +254,7 @@ export function agentLaunchSetupCatalogState(
             { agent: entry.label }
           )
         : (missing ??
-          (settled && !hasModels
+          (settled && !hasUsableModels
             ? t('agentPicker.catalogEmpty', '{{agent}} has no available models.', {
                 agent: entry.label
               })
@@ -263,7 +270,8 @@ export function agentLaunchSetupModelRows(
   currentModel: string | undefined,
   query: string,
   legacyExpanded: boolean,
-  modelInArguments: boolean
+  modelInArguments: boolean,
+  agent?: string
 ) {
   type Row = { id: string; label: string; description?: string; unlisted?: true }
   // A hidden row is listed by a matching search, or while it is the current choice.
@@ -276,7 +284,9 @@ export function agentLaunchSetupModelRows(
   // Why one keyed list: when the catalog later lists an unlisted current model, its row keeps
   // its identity, so the highlight stays on it instead of jumping to the first model.
   if (currentModel && !models.some((model) => model.id === currentModel)) {
-    rows.push({ id: currentModel, label: currentModel, unlisted: true })
+    const label =
+      agent === 'minimax-code' ? formatMiniMaxCodeModelFallbackLabel(currentModel) : currentModel
+    rows.push({ id: currentModel, label, unlisted: true })
   }
   // An Arguments-owned text action has no current model row, so it starts on its default as before.
   const start =

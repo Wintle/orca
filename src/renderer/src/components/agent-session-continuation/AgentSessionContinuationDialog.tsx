@@ -245,14 +245,19 @@ export function AgentSessionContinuationDialog({
   const sourceLabel =
     sourceName || t('components.agentSessionContinuation.untitledSession', 'Current session')
 
+  const loadingAgents =
+    detecting ||
+    (!detectionFailed &&
+      !observation.detection.needsServerUpdate &&
+      destinationModel.state !== 'settled')
   const agentStatus = preparing
     ? t('components.agentSessionContinuation.preparingContext', 'Preparing saved chat context…')
-    : detecting
+    : loadingAgents
       ? t(
           'components.agentSessionContinuation.detectingAgents',
           'Detecting Agents on this workspace host…'
         )
-      : destinationModel.state === 'settled' && rows.length === 0 && !detectionFailed
+      : destinationModel.state === 'settled' && pickable.length === 0 && !detectionFailed
         ? onlySourceFamilyOffered && sourceAgentLabel
           ? t(
               'components.agentSessionContinuation.onlySourceFamilyDetected',
@@ -319,7 +324,14 @@ export function AgentSessionContinuationDialog({
               setPick({ request, agent, surface: draft?.surface, draft, entry })
             }
           />
-          {agentStatus ? <p className="text-xs text-muted-foreground">{agentStatus}</p> : null}
+          {agentStatus ? (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+              {preparing || loadingAgents ? (
+                <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>{agentStatus}</span>
+            </p>
+          ) : null}
           {detectionFailed && !preparing && !detecting ? (
             <DialogError>
               {t(

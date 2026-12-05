@@ -33,6 +33,7 @@ import { NativeChatHarnessSwitcherPopover } from './NativeChatHarnessSwitcherPop
 import { HarnessSwitcherWarmUp, requestHarnessWarmUp } from './HarnessSwitcherWarmUp'
 import {
   harnessSwitchOptionsLabel,
+  sessionOptionModelLabel,
   sessionOptionTriggerCopy
 } from './native-chat-harness-switcher-options'
 import type { NativeChatHarnessSwitchControl } from '../structured/use-native-chat-harness-switch'
@@ -135,14 +136,14 @@ function SessionOptionPopover(props: {
   const effortChoice =
     effort && effort.valueSource !== 'unknown' ? selectedNativeChatChoice(effort) : null
   const knownModel = model.valueSource !== 'unknown' && selectedNativeChatChoice(model)
-  const pendingSwitch = harnessSwitch?.pendingSwitch ?? null
-  const targetSelection = harnessSwitch?.pickedTargetSelection
   const shownAgent = harnessSwitch ? harnessSwitch.selectedAgent : null
   const shownAgentLabel = shownAgent ? structuredAgentLabel(shownAgent) : null
-  const modelLabel =
-    harnessSwitch?.targetModelLabel ??
-    targetSelection?.options?.model ??
-    (pendingSwitch ? (pendingSwitch.model ?? shownAgentLabel ?? liveModelLabel) : liveModelLabel)
+  const modelLabel = sessionOptionModelLabel(harnessSwitch, {
+    label: liveModelLabel,
+    model: knownModel ? knownModel.value : model.fallbackModel,
+    agentLabel: shownAgentLabel
+  })
+  const pendingSwitch = harnessSwitch?.pendingSwitch ?? null
   const liveOptionsLabel = nativeChatOptionValuesLabel(options, say)
   const optionsLabel = harnessSwitch
     ? harnessSwitchOptionsLabel(pendingSwitch, liveOptionsLabel, say)
@@ -311,6 +312,7 @@ function SessionOptionPopover(props: {
                 readOnly={!model.settable}
                 readOnlyReason={modelReason}
                 busy={pendingIds.has(model.id)}
+                loading={model.disabledReason === 'models-loading'}
                 onSelect={(value) => set(model, value)}
                 cliUpdate={props.cliUpdate}
               />
