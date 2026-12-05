@@ -11,11 +11,12 @@ export const REPO_COMMAND_SPECS: CommandSpec[] = [
   {
     path: ['repo', 'add'],
     summary: 'Add a project to Orca by filesystem path',
-    usage: 'orca repo add --path <path> [--kind git|folder] [--json]',
-    allowedFlags: [...GLOBAL_FLAGS, 'path', 'kind'],
+    usage: 'orca repo add --path <path> [--kind git|folder] [--group <name|id>] [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'path', 'kind', 'group'],
     notes: [
       'Defaults to git. Use --kind folder for an ordinary directory, including a parent of separate Git repositories; worktrees attached to a folder workspace appear in its Source Control panel, one section each.',
-      'With --environment, --path must be an absolute path on that Orca server.'
+      'With --environment, --path must be an absolute path on that Orca server.',
+      '--group on an already registered path moves the existing project and keeps its current kind.'
     ],
     examples: ['orca repo add --path /abs/path/to/folder --kind folder --json']
   },
@@ -27,18 +28,64 @@ export const REPO_COMMAND_SPECS: CommandSpec[] = [
   },
   {
     path: ['repo', 'set'],
-    summary: "Set a repo's non-Orca worktree visibility or browser profile",
+    summary: "Set a repo's sidebar group, worktree visibility, or browser profile",
     usage:
-      'orca repo set --repo <selector> [--external-worktree-visibility show|hide|inherit] [--browser-profile <id>|inherit] [--json]',
-    allowedFlags: [...GLOBAL_FLAGS, 'repo', 'external-worktree-visibility', 'browser-profile'],
+      'orca repo set --repo <selector> [--group <name|id> | --clear-group] [--external-worktree-visibility show|hide|inherit] [--browser-profile <id>|inherit] [--json]',
+    allowedFlags: [
+      ...GLOBAL_FLAGS,
+      'repo',
+      'group',
+      'clear-group',
+      'external-worktree-visibility',
+      'browser-profile'
+    ],
     notes: [
       'show and hide override the global non-Orca worktree visibility default for this repo; inherit clears the override.',
       'Per-worktree visibility rules still apply.',
+      'Omit both group flags to keep the current membership. Use --clear-group to move the repo out of its group.',
       "--browser-profile picks the profile new browser tabs in this repo use, overriding the Browser setting's profile for new tabs; inherit clears it. Ids come from `orca tab profile list`; `default` is the Default profile."
     ],
     examples: [
       'orca repo set --repo path:/path/to/repo --external-worktree-visibility show --json',
       'orca repo set --repo name:acme-web --browser-profile <profileId> --json'
+    ]
+  },
+  {
+    path: ['repo', 'group', 'list'],
+    summary: 'List sidebar project groups',
+    usage: 'orca repo group list [--json]',
+    allowedFlags: [...GLOBAL_FLAGS]
+  },
+  {
+    path: ['repo', 'group', 'create'],
+    summary: 'Create a sidebar project group',
+    usage: 'orca repo group create --name <name> [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'name']
+  },
+  {
+    path: ['repo', 'group', 'rename'],
+    summary: 'Rename a sidebar project group',
+    usage: 'orca repo group rename --group <name|id> --name <name> [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'group', 'name']
+  },
+  {
+    path: ['repo', 'group', 'rm'],
+    destructive: true,
+    summary: 'Remove a sidebar group and move its projects out of the group',
+    usage: 'orca repo group rm --group <name|id> [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'group'],
+    notes: [
+      'Removes nested groups too. Registered repos and folder projects stay registered.',
+      'Refuses if the group or any nested group contains a standalone folder workspace.'
+    ]
+  },
+  {
+    path: ['repo', 'group', 'assign'],
+    summary: 'Move a registered Git or folder project into or out of a sidebar group',
+    usage: 'orca repo group assign --repo <selector> (--group <name|id> | --clear-group) [--json]',
+    allowedFlags: [...GLOBAL_FLAGS, 'repo', 'group', 'clear-group'],
+    notes: [
+      'Group names are case-sensitive. Use id:<id> when more than one group has the same name.'
     ]
   },
   {

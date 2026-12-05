@@ -10,12 +10,14 @@ import {
   getOptionalPositiveIntegerFlag,
   getOptionalRepoKind,
   getOptionalStringFlag,
+  getPresentStringFlag,
   getRequiredStringFlag
 } from '../arguments/flags'
 import { resolveRepoPathArgument } from './repo-path-arguments'
 import { RuntimeClientError } from '../runtime/connection/types'
 import { attachCliErrorData } from '../workspaces/worktree-setup-decision-recovery'
 import { resolveHostFlagTarget } from '../hosts/execution-host-flag'
+import { REPO_GROUP_HANDLERS, resolveRepoGroup, resolveRepoGroupUpdate } from './repo-group'
 
 /** `inherit` clears the pick; anything else must name a profile on the repo's Orca host. */
 async function resolveBrowserProfileFlag(
@@ -49,6 +51,7 @@ async function setRepoHidden(
 }
 
 export const REPO_HANDLERS: Record<string, CommandHandler> = {
+  ...REPO_GROUP_HANDLERS,
   'repo list': async ({ client, json }) => {
     const result = await client.call<RuntimeRepoList>('repo.list')
     printResult(result, json, formatRepoList)
@@ -56,10 +59,14 @@ export const REPO_HANDLERS: Record<string, CommandHandler> = {
   'repo add': async ({ flags, client, cwd, json }) => {
     const repoPath = getRequiredStringFlag(flags, 'path')
     const kind = getOptionalRepoKind(flags)
+    const path = resolveRepoPathArgument(repoPath, cwd, client.isRemote, 'Remote repo add')
+    const group = getPresentStringFlag(flags, 'group')
+    const projectGroupId = group === undefined ? undefined : await resolveRepoGroup(client, group)
     const result = await client
-      .call<{ repo: Record<string, unknown> }>('repo.add', {
-        path: resolveRepoPathArgument(repoPath, cwd, client.isRemote, 'Remote repo add'),
-        ...(kind === undefined ? {} : { kind })
+      .call<{ repo: Record<string, unknown> }>(projectGroupId ? 'repo.addToGroup' : 'repo.add', {
+        path,
+        ...(kind === undefined ? {} : { kind }),
+        ...(projectGroupId === undefined ? {} : { projectGroupId })
       })
       .catch((error: unknown) => {
         if (
@@ -88,10 +95,15 @@ export const REPO_HANDLERS: Record<string, CommandHandler> = {
     const repo = getRequiredStringFlag(flags, 'repo')
     const visibility = getOptionalStringFlag(flags, 'external-worktree-visibility')
     const browserProfile = getOptionalStringFlag(flags, 'browser-profile')
-    if (visibility === undefined && browserProfile === undefined) {
+    if (
+      visibility === undefined &&
+      browserProfile === undefined &&
+      !flags.has('group') &&
+      !flags.has('clear-group')
+    ) {
       throw new RuntimeClientError(
         'invalid_argument',
-        'Pass --external-worktree-visibility or --browser-profile.'
+        'Pass --external-worktree-visibility, --browser-profile, --group, or --clear-group.'
       )
     }
     if (
@@ -105,6 +117,7 @@ export const REPO_HANDLERS: Record<string, CommandHandler> = {
         '--external-worktree-visibility must be show, hide, or inherit.'
       )
     }
+    const projectGroupId = await resolveRepoGroupUpdate(flags, client)
     const browserProfileId =
       browserProfile === undefined
         ? undefined
@@ -115,7 +128,8 @@ export const REPO_HANDLERS: Record<string, CommandHandler> = {
         ...(visibility === undefined
           ? {}
           : { externalWorktreeVisibility: visibility === 'inherit' ? null : visibility }),
-        ...(browserProfileId === undefined ? {} : { browserProfileId })
+        ...(browserProfileId === undefined ? {} : { browserProfileId }),
+        ...(projectGroupId === undefined ? {} : { projectGroupId })
       }
     })
     // A host from before per-repo browser profiles drops the field and still answers with its row.

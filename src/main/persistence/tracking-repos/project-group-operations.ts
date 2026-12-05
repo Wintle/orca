@@ -183,10 +183,20 @@ export class ProjectGroupPersistenceOperations {
     group.updatedAt = Date.now()
   }
 
-  deleteProjectGroup(groupId: string): boolean {
+  deleteProjectGroup(groupId: string, options?: { preserveFolderWorkspaces: boolean }): boolean {
     const existingGroups = this.state.projectGroups ?? []
     const before = existingGroups.length
     const deletedGroupIds = getProjectGroupSubtreeIds(existingGroups, groupId)
+    if (
+      options?.preserveFolderWorkspaces &&
+      this.state.folderWorkspaces?.some(
+        (workspace) => deletedGroupIds.has(workspace.projectGroupId) && !workspace.projectId
+      )
+    ) {
+      throw new Error(
+        'The group contains standalone folder workspaces. Move them before removing it.'
+      )
+    }
     this.state.projectGroups = existingGroups.filter((group) => !deletedGroupIds.has(group.id))
     if ((this.state.projectGroups?.length ?? 0) === before) {
       return false
