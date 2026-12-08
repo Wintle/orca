@@ -32,6 +32,8 @@ export type AcpSessionModelDiscovery = {
   listingNamesConfiguredModel: boolean
   /** The agent persists a fresh session only on its first prompt, so closing a listing drops it. */
   closeUnpromptedSession?: true
+  /** Unprompted sessions stay out of History, even though the server has no session close/delete. */
+  unpromptedSessionLeavesNoHistory?: true
   /** Providers that copy account data into a listing own its temporary storage and cleanup. */
   createSessionFolder?(dataDirectory: string): Promise<{ path: string; remove(): Promise<void> }>
   /** The agent's listing arguments when its session storage must live in a disposable folder. */

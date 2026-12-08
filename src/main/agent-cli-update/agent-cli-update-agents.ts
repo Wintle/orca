@@ -150,6 +150,10 @@ const AGENT_CLI_UPDATE_DEFINITIONS: Record<AgentCliUpdateAgent, AgentCliUpdateDe
     latest: () => npm('@minimax-ai/code'),
     plan: () => ({ runnable: false, command: 'mcode update' })
   },
+  zcode: {
+    latest: () => npm('zcode-acp-server'),
+    plan: () => ({ runnable: false, command: 'npm install -g zcode-acp-server@latest' })
+  },
   // On an npm build `qwen update` prints the command to run, which the failed update shows.
   // The standalone launcher runs the newest copy in its own folder.
   'qwen-code': {

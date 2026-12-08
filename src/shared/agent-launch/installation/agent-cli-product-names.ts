@@ -17,6 +17,7 @@ export const AGENT_CLI_PRODUCT_NAMES: Record<AgentCliUpdateAgent, string> = {
   kilo: 'Kilo CLI',
   'mimo-code': 'MiMo Code',
   'minimax-code': 'MiniMax Code',
+  zcode: 'ZCode ACP Bridge',
   'qwen-code': 'Qwen Code',
   devin: 'Devin CLI',
   codebuddy: 'CodeBuddy Code',

@@ -45,6 +45,8 @@ export function agentCliProductName(
       return t('agentCliUpdate.mimoCodeProduct', NAMES['mimo-code'])
     case 'minimax-code':
       return t('auto.lib.agent.catalog.minimax_code_label', 'MiniMax Code')
+    case 'zcode':
+      return t('agentCliUpdate.zcodeProduct', 'ZCode ACP Bridge')
     case 'qwen-code':
       return t('agentCliUpdate.qwenCodeProduct', NAMES['qwen-code'])
     case 'devin':
