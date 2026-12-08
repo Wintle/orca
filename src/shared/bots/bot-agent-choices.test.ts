@@ -167,3 +167,10 @@ describe('minimax-code bot support', () => {
     ])
   })
 })
+
+it('accepts ZCode bot records and offers ZCode when its chat is available', () => {
+  expect(BOT_HELD_BACK_AGENTS).not.toContain('zcode')
+  expect(BOT_AGENTS).toContain('zcode')
+  expect(BotSchema.shape.agent.safeParse('zcode').success).toBe(true)
+  expect(botAgentChoices(settled([{ kind: 'chat', agent: 'zcode' }]))).toEqual(['zcode'])
+})

@@ -220,6 +220,14 @@ export const deliverGeminiInstructions = givenEachStart(async ({ text, cwd }) =>
   return { env: { GEMINI_CLI_TRUST_WORKSPACE: 'true' } }
 })
 
+// ZCode takes no ACP instructions and reads the nearest AGENTS.md plus ~/.zcode/AGENTS.md.
+export const deliverZcodeInstructions = givenEachStart(async ({ text, cwd }) => {
+  // In a bot home this appends to the generated identity file. writeBotHome can clear the block,
+  // so the next launch adds the current preamble again.
+  await writeFolderContextFile(cwd, 'AGENTS.md', 'ZCode', text)
+  return {}
+})
+
 // Qwen rebuilds its system prompt from the folder's QWEN.md at every start, reopens included
 // (checked live on 0.28.0), so every launch rewrites it with the current text.
 export const deliverQwenCodeInstructions = givenEachStart(async ({ text, cwd }) => {
