@@ -93,7 +93,12 @@ export async function readSessionModels(
     : listing.closeUnpromptedSession && capabilities?.close
       ? connection.closeSession?.bind(connection)
       : undefined
-  if (!release && !listing.argsInSessionFolder && !listing.discardSession) {
+  if (
+    !release &&
+    !listing.argsInSessionFolder &&
+    !listing.discardSession &&
+    !listing.unpromptedSessionLeavesNoHistory
+  ) {
     throw new Error(`${spec.agent} cannot delete a session, so it lists its models only in chats`)
   }
   const auth = authContext
