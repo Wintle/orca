@@ -20,6 +20,7 @@ export const AGENT_CLI_UPDATE_AGENTS = [
   'kilo',
   'mimo-code',
   'minimax-code',
+  'zcode',
   'qwen-code',
   'devin',
   'codebuddy',
