@@ -45,9 +45,7 @@ describe('standing instructions on every start', () => {
       devin: false,
       codebuddy: true,
       dsh: true,
-      // ZCode reads the workspace's AGENTS.md, and Orca has no delivery that writes it
-      // without risking the user's own file; bots stay held back for zcode.
-      zcode: false
+      zcode: true
     })
   })
 

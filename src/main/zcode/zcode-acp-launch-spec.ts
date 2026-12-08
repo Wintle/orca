@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { agentSessionSetupFor } from '../../shared/agent-session/lifecycle/launch/agent-session-setup-commands'
 import { directoryAccountBinding } from '../acp/launch/acp-account-binding'
+import { deliverZcodeInstructions } from '../acp/launch/acp-instructions'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { resumeInvocationFromOptions } from '../native-chat/conversation-adoption/structured-agent-cli-conversations'
 
@@ -22,6 +23,8 @@ export const ZCODE_LAUNCH_SPEC: AcpLaunchSpec = {
     ...(process.platform === 'win32' && env.APPDATA ? [join(env.APPDATA, 'npm')] : [])
   ],
   minimumVersions: ['0.109.1'],
+  instructions: deliverZcodeInstructions,
+  instructionsInWorkspace: true,
   permissionModeConfig: {
     values: { ask: 'build', 'accept-edits': 'edit', 'full-access': 'yolo' }
   },
