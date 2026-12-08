@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RuntimeClient } from '../runtime/client'
-import { applyBotAgentSetupEdit, getBotTargetFlags } from './automation-bot-create'
+import {
+  applyBotAgentSetupEdit,
+  getBotAgentSetupEdit,
+  getBotTargetFlags
+} from './automation-bot-create'
 
 describe('applyBotAgentSetupEdit', () => {
   it('refuses a Pi model without its provider, which Pi chats cannot select', () => {
@@ -17,6 +21,24 @@ describe('applyBotAgentSetupEdit', () => {
     expect(
       applyBotAgentSetupEdit({ agent: 'pi' }, { kind: 'set', model: 'openai-codex/gpt-6.2-sol' })
     ).toEqual({ agent: 'pi', launch: { model: 'openai-codex/gpt-6.2-sol' } })
+  })
+
+  it('accepts minimax-code in automation --agent setup', () => {
+    expect(getBotAgentSetupEdit(new Map([['agent', 'minimax-code']]))).toEqual({
+      kind: 'set',
+      agent: 'minimax-code',
+      model: undefined,
+      effort: undefined
+    })
+    expect(
+      applyBotAgentSetupEdit(
+        { agent: 'claude' },
+        { kind: 'set', agent: 'minimax-code', model: 'm:minimax:MiniMax-M4:v:' }
+      )
+    ).toEqual({
+      agent: 'minimax-code',
+      launch: { model: 'm:minimax:MiniMax-M4:v:' }
+    })
   })
 })
 
