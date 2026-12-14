@@ -203,13 +203,6 @@ export function buildHarnessSwitcherChatEntries(
   if (isTuiAgent(activeAgent) && !result.some((entry) => entry.agent === activeAgent)) {
     result.unshift(placeholderChatEntry(activeAgent))
   }
-  if (
-    isTuiAgent(selectedAgent) &&
-    selectedAgent !== activeAgent &&
-    !result.some((entry) => entry.agent === selectedAgent)
-  ) {
-    result.push(placeholderChatEntry(selectedAgent))
-  }
   const listed = result
   // A Default level can't be set on a running session, so its level stands in as the default.
   return listed.map((entry) => {

@@ -38,7 +38,7 @@ const differentWorkspace = 'Requested cwd does not match the persisted session w
 const busyPrompt = 'A prompt is already active for this session.'
 const dialect: AcpDialect = {
   permissionConfig: { category: '_permission', defaultId: 'permissionMode' },
-  probesModelEfforts: true,
+  probesModelEfforts: 'eager',
   unlistedChatModel: resolveMiniMaxCodeChatModel,
   listedSelection: miniMaxCodeListedSelection,
   requiresOfferedEffort: true,
