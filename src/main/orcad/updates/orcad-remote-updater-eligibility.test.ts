@@ -134,6 +134,43 @@ describe('orcadRemoteUpdaterLaunchArch', () => {
       reason: 'manual-service-update-required'
     })
   })
+  it('refuses remote updates for standalone local builds from either appVersion or VERSION manifest', async () => {
+    const standaloneVersion = '1.4.214-local.1797253202097.0b11a73aa0d0.standalone'
+    const standaloneTarball = await basePackage(
+      `orca ${standaloneVersion}\norcad 0.1.0+aaaaaaaaaaaa\ntarget linux-x64-glibc\nnode 24.1.0\n`
+    )
+    await expect(
+      classifyStandaloneOrcadInstall(standaloneTarball.installRoot, standaloneTarball.data)
+    ).resolves.toBe('none')
+
+    const normalTarball = await basePackage(
+      'orca 1.4.300\norcad 0.1.0+aaaaaaaaaaaa\ntarget linux-x64-glibc\nnode 24.1.0\n'
+    )
+    await expect(
+      configureOrcadRemoteUpdaterForLaunch(
+        {
+          platform: 'linux',
+          arch: 'x64',
+          supervisorOwned: true,
+          supervised: true,
+          managed: false,
+          appImage: false
+        },
+        {
+          userDataPath: normalTarball.data,
+          installRoot: normalTarball.installRoot,
+          getShutdownTrigger: () => null,
+          getAppVersion: () => standaloneVersion
+        }
+      )
+    ).resolves.toBe(false)
+    expect((await getRemoteServerUpdaterSnapshot('rt-standalone')).support).toEqual({
+      installMode: 'unsupported-headless-serve',
+      automatic: false,
+      reason: 'updater-unavailable',
+      manualOnly: true
+    })
+  })
 })
 
 describe('writePendingOrcadActivationIntent', () => {

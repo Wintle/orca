@@ -35,6 +35,12 @@ import {
   ORCAD_ACTIVATION_TRANSACTION_FILENAME
 } from '../../managed-server/activation/orcad-activation-transaction'
 
+const STANDALONE_LOCAL_BUILD_PATTERN = /[.-]local\.\d+\.[a-f0-9]+\.standalone$/i
+
+export function isStandaloneLocalBuildVersion(version: string): boolean {
+  return STANDALONE_LOCAL_BUILD_PATTERN.test(version.trim())
+}
+
 export function asLinuxServerArch(platform: NodeJS.Platform, arch: string): LinuxServerArch | null {
   if (platform !== 'linux') {
     return null
@@ -89,6 +95,9 @@ export async function classifyStandaloneOrcadInstall(
       await readFile(join(parentDir, 'VERSION'), 'utf8')
     )
     if (manifest) {
+      if (isStandaloneLocalBuildVersion(manifest.appVersion)) {
+        return 'none'
+      }
       await stat(join(parentDir, 'bin', 'orca-ide'))
       return manifest.runtime === 'standalone-bun' ? 'standalone-bun' : 'node-tarball'
     }
@@ -174,7 +183,7 @@ export async function configureOrcadRemoteUpdaterForLaunch(
   launch: Parameters<typeof orcadRemoteUpdaterLaunchArch>[0],
   options: Pick<
     OrcadRemoteUpdaterSetupOptions,
-    'userDataPath' | 'installRoot' | 'getShutdownTrigger'
+    'userDataPath' | 'installRoot' | 'getShutdownTrigger' | 'getAppVersion'
   >
 ): Promise<boolean> {
   const markManualStandalone = (): void => {
@@ -186,7 +195,10 @@ export async function configureOrcadRemoteUpdaterForLaunch(
       }
     }
   }
-  const arch = orcadRemoteUpdaterLaunchArch(launch)
+  const appVersion = options.getAppVersion?.() ?? defaultOrcadAppVersion()
+  const arch = isStandaloneLocalBuildVersion(appVersion)
+    ? null
+    : orcadRemoteUpdaterLaunchArch(launch)
   if (!arch) {
     markManualStandalone()
     return false
