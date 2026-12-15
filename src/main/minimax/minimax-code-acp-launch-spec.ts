@@ -1,8 +1,19 @@
 import { isAbsolute, join } from 'node:path'
-import type { AcpDialect } from '../acp/acp-dialects/acp-dialect'
+import type { AgentJournalQuestion } from '../../shared/agent-session/journal/agent-session-journal-types'
+import {
+  isValidAgentSessionQuestionAnswers,
+  legacyAgentSessionQuestionAnswers
+} from '../../shared/agent-session/requests/prompts/agent-session-question-answer'
+import type { AcpDialect, AcpRequestPresentation } from '../acp/acp-dialects/acp-dialect'
 import { directoryAccountBinding } from '../acp/launch/acp-account-binding'
 import type { AcpLaunchSpec } from '../acp/launch/acp-launch-contract'
 import { deliverAppendSystemPromptFileInstructions } from '../acp/launch/acp-instructions'
+import {
+  ACP_FORM_ELICITATION_METHOD,
+  acpFormElicitationPresentation
+} from '../acp/requests/acp-form-elicitation'
+import { isAcpUrlElicitation } from '../acp/requests/acp-url-elicitation'
+import { AcpRpcError } from '../acp/transport/acp-errors'
 import { agentSessionSetupFor } from '../../shared/agent-session/lifecycle/launch/agent-session-setup-commands'
 import {
   miniMaxCodeListedSelection,
@@ -36,8 +47,61 @@ const account: AcpLaunchSpec['account'] = {
 
 const differentWorkspace = 'Requested cwd does not match the persisted session workspace:'
 const busyPrompt = 'A prompt is already active for this session.'
+
+// mcode omits choice+__other steps from `required` and omits `minLength` on required text steps,
+// yet its questionnaire validator rejects missing required steps or empty text by dismissing the ask.
+function tightenMiniMaxQuestion(question: AgentJournalQuestion): AgentJournalQuestion {
+  if (question.options.length > 0 && question.freeTextQuestionId) {
+    const { skippable: _skippable, ...requiredQuestion } = question
+    return requiredQuestion
+  }
+  if (!question.skippable && question.freeTextInput?.allowEmpty) {
+    const { allowEmpty: _allowEmpty, ...freeTextInput } = question.freeTextInput
+    const { freeTextInput: _prev, ...rest } = question
+    return Object.keys(freeTextInput).length > 0 ? { ...rest, freeTextInput } : rest
+  }
+  return question
+}
+
+function miniMaxFormElicitationPresentation(params: unknown): AcpRequestPresentation {
+  const base = acpFormElicitationPresentation(params)
+  if (base.body.kind !== 'question' || !base.body.questions) {
+    return base
+  }
+  const questions = base.body.questions.map(tightenMiniMaxQuestion)
+  const first = questions.length === 1 && !questions[0]!.multiSelect ? questions[0]! : undefined
+  const { freeTextInput: _prevFreeTextInput, ...baseBody } = base.body
+  const body = {
+    ...baseBody,
+    ...(first?.freeTextInput ? { freeTextInput: first.freeTextInput } : {}),
+    questions
+  }
+  return {
+    body,
+    reply: (response) => {
+      if (response === null) {
+        return base.reply(null)
+      }
+      const answers =
+        response.kind === 'answers'
+          ? response.answers
+          : legacyAgentSessionQuestionAnswers(body, response.optionId)
+      if (!answers || !isValidAgentSessionQuestionAnswers(questions, answers)) {
+        throw new AcpRpcError(-32602, 'Question answer does not match the offered questions')
+      }
+      return base.reply(response)
+    }
+  }
+}
+
 const dialect: AcpDialect = {
   permissionConfig: { category: '_permission', defaultId: 'permissionMode' },
+  // mcode's ask_user routes through ACP form elicitation; without it mcode dismisses every ask_user step.
+  clientCapabilities: { elicitation: { form: {} } },
+  request: (method, params) =>
+    method === ACP_FORM_ELICITATION_METHOD && !isAcpUrlElicitation(params)
+      ? miniMaxFormElicitationPresentation(params)
+      : undefined,
   probesModelEfforts: 'eager',
   unlistedChatModel: resolveMiniMaxCodeChatModel,
   listedSelection: miniMaxCodeListedSelection,

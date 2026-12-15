@@ -6,6 +6,7 @@ import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-sc
 import { readSessionModels } from '../acp/discovery/acp-listing-session-models'
 import { acpLaunchInstructions } from '../acp/launch/acp-instructions'
 import { AcpStructuredOptions } from '../acp/options/acp-structured-options'
+import { AcpTimelineTranslator } from '../acp/timeline/acp-timeline-translator'
 import type { SessionConfigOption } from '../acp/generated/acp-protocol.generated'
 import { botSessionInstructions } from '../bots/bot-session-instructions'
 import { MINIMAX_CODE_LAUNCH_SPEC as spec } from './minimax-code-acp-launch-spec'
@@ -177,4 +178,114 @@ it('delivers bot SOUL, MEMORY, and linked skills via --append-system-prompt-file
   expect(written2).toContain('CANARY_SOUL=V2')
   expect(written2).toContain('CANARY_MEM=V2')
   expect(written2).not.toContain('CANARY_SOUL=V1')
+})
+
+it('advertises form elicitation and translates mcode ask_user forms with required-answer guards', () => {
+  expect(spec.dialect.clientCapabilities?.elicitation?.form).toEqual({})
+
+  // Matches mcode 0.8.2 xI(): single+__other, multi+__other (omitted from required), and required text.
+  const request = {
+    mode: 'form',
+    sessionId: 'mvs_session_1',
+    message: 'Confirm recipe details',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        scope: {
+          type: 'string',
+          title: 'Which scope should we implement?',
+          oneOf: [
+            { const: 'scope_opt1', title: 'Lines A+B', description: 'Fastest path' },
+            { const: 'scope_opt2', title: 'All three lines' }
+          ]
+        },
+        scope__other: {
+          type: 'string',
+          title: 'Which scope should we implement? — Other',
+          description: 'Others...'
+        },
+        checks: {
+          type: 'array',
+          title: 'Which checks to run?',
+          items: {
+            anyOf: [
+              { const: 'checks_opt1', title: 'Unit tests' },
+              { const: 'checks_opt2', title: 'Smoke test' }
+            ]
+          }
+        },
+        checks__other: {
+          type: 'string',
+          title: 'Which checks to run? — Other',
+          description: 'Others...'
+        },
+        weight: {
+          type: 'string',
+          title: 'Final cooked weight (g)?',
+          description: 'Needed for kcal per 100g'
+        }
+      },
+      required: ['weight']
+    }
+  }
+
+  const translator = new AcpTimelineTranslator({
+    sessionId: 'mvs_session_1',
+    dialect: spec.dialect
+  })
+  const translated = translator.request('elicitation/create', request, 7)
+  const presentation = translated.presentation
+  expect(presentation?.body.kind).toBe('question')
+  if (!presentation || presentation.body.kind !== 'question') {
+    throw new Error('Expected question presentation')
+  }
+
+  const questions = presentation.body.questions ?? []
+  expect(questions).toHaveLength(3)
+  expect(questions.map((question) => question.freeTextQuestionId)).toEqual(['q1', 'q2', 'q3'])
+  expect(questions.map((question) => question.multiSelect)).toEqual([false, true, false])
+  expect(questions.map((question) => question.skippable)).toEqual([undefined, undefined, undefined])
+  expect(questions[2]?.freeTextInput?.allowEmpty).toBeUndefined()
+
+  expect(presentation.reply(null)).toEqual({ action: 'cancel' })
+  expect(
+    presentation.reply({
+      kind: 'answers',
+      answers: [
+        { questionId: 'q1', optionIds: [], other: 'Custom scope' },
+        { questionId: 'q2', optionIds: ['o1', 'o2'], other: 'Manual check' },
+        { questionId: 'q3', optionIds: [], other: '320g' }
+      ]
+    })
+  ).toEqual({
+    action: 'accept',
+    content: {
+      scope__other: 'Custom scope',
+      checks: ['checks_opt1', 'checks_opt2'],
+      checks__other: 'Manual check',
+      weight: '320g'
+    }
+  })
+
+  // Skipping a choice+__other step or submitting blank text for a required text step would make mcode dismiss.
+  expect(() =>
+    presentation.reply({
+      kind: 'answers',
+      answers: [
+        { questionId: 'q1', optionIds: ['o1'] },
+        { questionId: 'q2', optionIds: [] },
+        { questionId: 'q3', optionIds: [], other: '320g' }
+      ]
+    })
+  ).toThrow(/does not match/)
+  expect(() =>
+    presentation.reply({
+      kind: 'answers',
+      answers: [
+        { questionId: 'q1', optionIds: ['o1'] },
+        { questionId: 'q2', optionIds: ['o1'] },
+        { questionId: 'q3', optionIds: [], other: '   ' }
+      ]
+    })
+  ).toThrow(/does not match/)
 })
