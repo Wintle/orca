@@ -5,8 +5,11 @@ import { afterEach, expect, it } from 'vitest'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { readSessionModels } from '../acp/discovery/acp-listing-session-models'
 import { acpLaunchInstructions } from '../acp/launch/acp-instructions'
+import { writeAcpSessionOption } from '../acp/options/acp-session-option-write'
 import { AcpStructuredOptions } from '../acp/options/acp-structured-options'
+import type { AcpStructuredSession } from '../acp/session/acp-structured-session-contract'
 import { AcpTimelineTranslator } from '../acp/timeline/acp-timeline-translator'
+import { applyAcpMessageOptions } from '../acp/turns/acp-message-execution-options'
 import type { SessionConfigOption } from '../acp/generated/acp-protocol.generated'
 import { botSessionInstructions } from '../bots/bot-session-instructions'
 import { MINIMAX_CODE_LAUNCH_SPEC as spec } from './minimax-code-acp-launch-spec'
@@ -36,18 +39,37 @@ it('pins the legacy MiniMax data directory before a later launch changes account
   ).rejects.toThrow('requires an absolute MINIMAX_DATA_DIR')
 })
 
-it('reads and switches opaque model choices, then closes the unprompted listing session', async () => {
-  const first = 'm:minimax:MiniMax-M4:v:'
-  const second = 'm:custom_provider%3Afixture:fixture-model:v:thinking'
+it('reads and switches opaque model choices, probes thinking efforts, and closes the listing session', async () => {
+  const m3 = 'm:minimax:MiniMax-M3:v:'
+  const m4Plain = 'm:minimax:MiniMax-M4:v:'
+  const m4Thinking = 'm:minimax:MiniMax-M4:v:thinking'
+  const fixtureThinking = 'm:custom_provider%3Afixture:fixture-model:v:thinking'
+  const fixtureCustom = 'm:custom_provider%3Afixture:other-model:v:custom'
   const modelSelect: SessionConfigOption = {
     type: 'select',
     id: 'model',
     category: 'model',
     name: 'Model',
-    currentValue: first,
+    currentValue: m3,
     options: [
-      { value: first, name: 'M4' },
-      { value: second, name: 'Fixture · thinking' }
+      { value: m3, name: 'M3' },
+      { value: m4Plain, name: 'M4' },
+      { value: m4Thinking, name: 'M4 · thinking' },
+      { value: fixtureThinking, name: 'Fixture · thinking' },
+      { value: fixtureCustom, name: 'Other · custom' }
+    ]
+  }
+  const effortSelect: SessionConfigOption = {
+    type: 'select',
+    id: 'thinkingEffort',
+    category: 'thought_level',
+    name: 'Thinking effort',
+    currentValue: 'default',
+    options: [
+      { value: 'default', name: 'Default' },
+      { value: 'low', name: 'Low' },
+      { value: 'medium', name: 'Medium' },
+      { value: 'high', name: 'High' }
     ]
   }
   const response = { sessionId: 'listing-session', configOptions: [modelSelect] }
@@ -71,14 +93,7 @@ it('reads and switches opaque model choices, then closes the unprompted listing 
       setConfigOption: async (_configId, value) => ({
         configOptions: [
           { ...modelSelect, currentValue: value },
-          {
-            type: 'select',
-            id: 'thinkingEffort',
-            category: 'thought_level',
-            name: 'Thinking effort',
-            currentValue: 'high',
-            options: [{ value: 'high', name: 'High' }]
-          }
+          ...(value === m3 ? [] : [effortSelect])
         ]
       }),
       deleteSession: async () => {
@@ -89,30 +104,156 @@ it('reads and switches opaque model choices, then closes the unprompted listing 
     },
     homedir()
   )
+  const expectedEfforts = [
+    { value: 'default', label: 'Default' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' }
+  ]
   expect(result.models.map(({ id, efforts }) => ({ id, efforts }))).toEqual([
-    { id: first, efforts: [] },
-    { id: second, efforts: [{ value: 'high', label: 'High' }] }
+    { id: m3, efforts: [] },
+    { id: m4Plain, efforts: expectedEfforts },
+    { id: m4Thinking, efforts: expectedEfforts },
+    { id: fixtureThinking, efforts: expectedEfforts },
+    { id: fixtureCustom, efforts: expectedEfforts }
   ])
   expect(open.size).toBe(0)
 
   const options = new AcpStructuredOptions(spec.dialect)
   options.adoptSession(response, 'new')
-  expect(options.write('model', second)).toEqual({
+  expect(options.refusesEffort('high')).toBe(true)
+  expect(options.write('model', m4Thinking)).toEqual({
     method: 'config',
     configId: 'model',
-    value: second
+    value: m4Thinking
   })
-  const listedModels = [
-    { id: first, label: 'M4' },
-    { id: second, label: 'Fixture · thinking' }
-  ]
-  expect(spec.dialect.unlistedChatModel?.('minimax/MiniMax-M4', listedModels)).toEqual({
-    model: first
+  options.adoptConfigOptions([{ ...modelSelect, currentValue: m4Thinking }, effortSelect])
+  expect(options.offersEffort('low')).toBe(true)
+  expect(options.offersEffort('medium')).toBe(true)
+  expect(options.offersEffort('high')).toBe(true)
+  expect(options.refusesEffort('high')).toBe(false)
+  expect(options.refusesEffort('turbo')).toBe(true)
+  expect(options.write('effort', 'high')).toEqual({
+    method: 'config',
+    configId: 'thinkingEffort',
+    value: 'high'
+  })
+
+  expect(spec.dialect.unlistedChatModel?.('minimax/MiniMax-M4', result.models)).toEqual({
+    model: m4Thinking
+  })
+  expect(spec.dialect.unlistedChatModel?.('minimax/MiniMax-M3', result.models)).toEqual({
+    model: m3
   })
   expect(
-    spec.dialect.unlistedChatModel?.('custom_provider:fixture/fixture-model', listedModels)
+    spec.dialect.unlistedChatModel?.('custom_provider:fixture/fixture-model', result.models)
+  ).toEqual({
+    model: fixtureThinking
+  })
+  expect(
+    spec.dialect.unlistedChatModel?.('custom_provider:fixture/other-model', result.models)
   ).toBeNull()
-  expect(options.refusesEffort('high')).toBe(true)
+  expect(
+    spec.dialect.listedSelection?.({ model: 'minimax/MiniMax-M4', effort: 'high' }, result.models)
+  ).toEqual({
+    model: m4Thinking,
+    effort: 'high'
+  })
+})
+
+it('applies provider/model via :v:thinking with explicit effort without writing :v:', async () => {
+  const m4Plain = 'm:minimax:MiniMax-M4:v:'
+  const m4Thinking = 'm:minimax:MiniMax-M4:v:thinking'
+  const flashPlain = 'm:minimax:MiniMax-M3.1-Flash:v:'
+  const flashThinking = 'm:minimax:MiniMax-M3.1-Flash:v:thinking'
+  const buildConfig = (currentModel: string, currentEffort: string): SessionConfigOption[] => [
+    {
+      type: 'select',
+      id: 'model',
+      category: 'model',
+      name: 'Model',
+      currentValue: currentModel,
+      options: [
+        { value: m4Plain, name: 'M4' },
+        { value: m4Thinking, name: 'M4 · thinking' },
+        { value: flashPlain, name: 'M3.1-Flash' },
+        { value: flashThinking, name: 'M3.1-Flash · thinking' }
+      ]
+    },
+    {
+      type: 'select',
+      id: 'thinkingEffort',
+      category: 'thought_level',
+      name: 'Thinking effort',
+      currentValue: currentEffort,
+      options: [
+        { value: 'default', name: 'Default' },
+        { value: 'low', name: 'Low' },
+        { value: 'medium', name: 'Medium' },
+        { value: 'high', name: 'High' }
+      ]
+    }
+  ]
+
+  let activeModel = m4Thinking
+  let activeEffort = 'default'
+  const writes: string[] = []
+  const options = new AcpStructuredOptions(spec.dialect)
+  options.adoptSession({ configOptions: buildConfig(activeModel, activeEffort) }, 'new')
+  const connection = {
+    setConfigOption: async (configId: string, value: string) => {
+      writes.push(`${configId}=${value}`)
+      if (configId === 'model') {
+        activeModel = value
+      } else if (configId === 'thinkingEffort') {
+        activeEffort = value
+      }
+      return { configOptions: buildConfig(activeModel, activeEffort) }
+    },
+    setModel: async () => {
+      throw new Error('MiniMax Code uses configOptions for model selection')
+    }
+  }
+  const setOption = async (key: string, value: string): Promise<void> => {
+    options.notePick(key)
+    await writeAcpSessionOption(connection, options, options.write(key, value)!, {
+      agent: spec.agent,
+      timeoutMs: 1000,
+      key,
+      value
+    })
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: option application reads only spec and options
+  const session = { spec, options } as AcpStructuredSession
+
+  await expect(
+    applyAcpMessageOptions(
+      session,
+      { model: 'minimax/MiniMax-M3.1-Flash', effort: 'high' },
+      setOption,
+      () => true
+    )
+  ).resolves.toBe(true)
+  expect(writes).toEqual([`model=${flashThinking}`, 'thinkingEffort=high'])
+  expect(options.reported()).toEqual({ model: flashThinking, effort: 'high' })
+
+  // A session already opened on :v:thinking satisfies provider/model with zero redundant writes.
+  const sameModelOptions = new AcpStructuredOptions(spec.dialect)
+  sameModelOptions.adoptSession({ configOptions: buildConfig(flashThinking, 'default') }, 'new')
+  const sameWrites: string[] = []
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: option application reads only spec and options
+  const sameSession = { spec, options: sameModelOptions } as AcpStructuredSession
+  await expect(
+    applyAcpMessageOptions(
+      sameSession,
+      { model: 'minimax/MiniMax-M3.1-Flash' },
+      async (key, value) => {
+        sameWrites.push(`${key}=${value}`)
+      },
+      () => true
+    )
+  ).resolves.toBe(true)
+  expect(sameWrites).toEqual([])
 })
 
 it('delivers bot SOUL, MEMORY, and linked skills via --append-system-prompt-file on each start', async () => {

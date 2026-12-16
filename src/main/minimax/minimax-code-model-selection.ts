@@ -9,9 +9,13 @@ export function resolveMiniMaxCodeChatModel(
   if (slash <= 0 || slash === value.length - 1) {
     return null
   }
-  const prefix = `m:${encodeURIComponent(value.slice(0, slash))}:${encodeURIComponent(value.slice(slash + 1))}`
   const ids = new Set(listed.map(({ id }) => id))
-  const model = [`${prefix}:u`, `${prefix}:v:`].find((id) => ids.has(id))
+  if (ids.has(value)) {
+    return null
+  }
+  const prefix = `m:${encodeURIComponent(value.slice(0, slash))}:${encodeURIComponent(value.slice(slash + 1))}`
+  // mcode requires `:v:thinking` for forced_on models and defaults to it for switchable ones.
+  const model = [`${prefix}:u`, `${prefix}:v:thinking`, `${prefix}:v:`].find((id) => ids.has(id))
   return model ? { model } : null
 }
 
