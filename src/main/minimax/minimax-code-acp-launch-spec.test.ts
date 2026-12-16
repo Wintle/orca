@@ -5,7 +5,10 @@ import { afterEach, expect, it } from 'vitest'
 import { folderWorkspaceKey } from '../../shared/workspace/identity/workspace-scope'
 import { readSessionModels } from '../acp/discovery/acp-listing-session-models'
 import { acpLaunchInstructions } from '../acp/launch/acp-instructions'
-import { writeAcpSessionOption } from '../acp/options/acp-session-option-write'
+import {
+  applyAcpSessionOption,
+  writeAcpSessionOption
+} from '../acp/options/acp-session-option-write'
 import { AcpStructuredOptions } from '../acp/options/acp-structured-options'
 import type { AcpStructuredSession } from '../acp/session/acp-structured-session-contract'
 import { AcpTimelineTranslator } from '../acp/timeline/acp-timeline-translator'
@@ -254,6 +257,32 @@ it('applies provider/model via :v:thinking with explicit effort without writing 
     )
   ).resolves.toBe(true)
   expect(sameWrites).toEqual([])
+
+  // Direct setOption(key='model') also translates provider/model through dialect.unlistedChatModel.
+  let directModel = m4Thinking
+  const directWrites: string[] = []
+  const directOptions = new AcpStructuredOptions(spec.dialect)
+  directOptions.adoptSession({ configOptions: buildConfig(directModel, 'default') }, 'new')
+  const directConnection = {
+    setConfigOption: async (configId: string, value: string) => {
+      directWrites.push(`${configId}=${value}`)
+      if (configId === 'model') {
+        directModel = value
+      }
+      return { configOptions: buildConfig(directModel, 'default') }
+    },
+    setModel: async () => {
+      throw new Error('MiniMax Code uses configOptions for model selection')
+    }
+  }
+  await expect(
+    applyAcpSessionOption(
+      { spec, connection: directConnection, options: directOptions },
+      { key: 'model', value: 'minimax/MiniMax-M3.1-Flash' },
+      { agent: spec.agent, timeoutMs: 1000 }
+    )
+  ).resolves.toEqual({ model: flashThinking, effort: 'default' })
+  expect(directWrites).toEqual([`model=${flashThinking}`])
 })
 
 it('delivers bot SOUL, MEMORY, and linked skills via --append-system-prompt-file on each start', async () => {

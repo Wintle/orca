@@ -6,6 +6,7 @@ import {
 import { AgentSessionOptionRejectedError } from '../../native-chat/agent-session-wire/options/structured-agent-session-option-error'
 import type { SessionConfigOption } from '../generated/acp-protocol.generated'
 import type { AcpStructuredConnection } from '../process/acp-structured-connection'
+import { resolveAcpUnlistedModel } from './acp-option-write-resolution'
 import type { AcpOptionWrite, AcpStructuredOptions } from './acp-structured-options'
 
 export type AcpOptionWriteBound = {
@@ -70,18 +71,26 @@ export async function applyAcpSessionOption(
   bound: AcpOptionWriteBound,
   onModelSwitched?: () => void
 ): Promise<Readonly<Record<string, string>>> {
-  const write = session.options.write(input.key, input.value)
+  const value =
+    input.key === 'model' && session.options.dialect.unlistedChatModel
+      ? (resolveAcpUnlistedModel(
+          session.options.dialect,
+          input.value,
+          session.options.read().models
+        ) ?? input.value)
+      : input.value
+  const write = session.options.write(input.key, value)
   if (!write) {
     throw new AgentSessionOptionRejectedError(
       `${session.spec.agent} offers no session option named ${input.key}`
     )
   }
-  if (!session.options.adoptSatisfiedWrite(input.key, input.value, write)) {
+  if (!session.options.adoptSatisfiedWrite(input.key, value, write)) {
     session.options.notePick(input.key)
     await writeAcpSessionOption(session.connection, session.options, write, {
       ...bound,
       key: input.key,
-      value: input.value
+      value
     })
     if (input.key === 'model') {
       onModelSwitched?.()

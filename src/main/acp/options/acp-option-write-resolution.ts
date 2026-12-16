@@ -30,6 +30,22 @@ export function acpChatModel(
   return `${model.slice(0, hash)}/${model.slice(hash + 1)}`
 }
 
+/** Resolves an unlisted CLI model id or name to its listed chat-server model id, or null. */
+export function resolveAcpUnlistedModel(
+  dialect: Pick<AcpDialect, 'chatModelIds' | 'unlistedChatModel'>,
+  value: string,
+  listed: readonly { id: string; label: string }[]
+): string | null {
+  if (!dialect.unlistedChatModel) {
+    return null
+  }
+  const mapped = dialect.chatModelIds?.get(value) ?? value
+  if (listed.some((entry) => entry.id === mapped)) {
+    return null
+  }
+  return dialect.unlistedChatModel(value, listed)?.model ?? null
+}
+
 export type AcpOptionWrite =
   | { method: 'config'; configId: string; value: string }
   | { method: 'model'; modelId: string }
@@ -55,7 +71,8 @@ export function resolveAcpOptionWrite(
       families?.resolveModelId(value, undefined, rawModels, rawCurrent) ??
       (families && option && models && !rawModels.some(({ id }) => id === value)
         ? groupedFamilySelector(families, value, option, models)
-        : null)
+        : null) ??
+      resolveAcpUnlistedModel(dialect, value, rawModels)
     const model = resolved ?? acpChatModel(dialect, value, option)
     return option
       ? { method: 'config', configId: option.id, value: model }
